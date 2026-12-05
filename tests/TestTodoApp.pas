@@ -6,7 +6,7 @@ interface
 
 uses
   Windows, Classes, SysUtils, TestFramework,
-  CastaliaStrings, CastaliaContainer, CastaliaHttp, CastaliaApp,
+  CastaliaStrings, CastaliaContainer, CastaliaHttp, CastaliaApp, CastaliaStatic,
   TodoStore, TodoController;
 
 type
@@ -54,7 +54,7 @@ type
     procedure DeleteThenGone;
     procedure FilterByDone;
     procedure BadFilterIs400;
-    procedure ServesHtmlPage;
+    procedure ShippedPageIsServedFromPublicFolder;
     procedure DataSurvivesAppRestart;
   end;
 
@@ -500,17 +500,42 @@ begin
   end;
 end;
 
-procedure TTestTodoApi.ServesHtmlPage;
+procedure TTestTodoApi.ShippedPageIsServedFromPublicFolder;
 var
+  Static: TCastaliaStaticFiles;
   R: TCastaliaResponse;
+  Html: string;
+  FS: TFileStream;
 begin
-  R := Call('GET', '/');
+  { the real public folder of the example (the test exe lives in testsuild) }
+  Static := TCastaliaStaticFiles.Create(
+    ExtractFilePath(ParamStr(0)) + '..\..\examples\castalia-todo-app\public');
   try
-    CheckEquals(200, R.Status);
-    CheckEquals('text/html; charset=utf-8', R.ContentType);
-    Check(Pos('<title>Castalia TODO</title>', R.Body) > 0);
+    Static.Mount(FApp.Router, '');       { after the API routes, like the app }
+    R := Call('GET', '/');
+    try
+      CheckEquals(200, R.Status);
+      CheckEquals('text/html; charset=utf-8', R.ContentType);
+      FS := TFileStream.Create(R.FilePath, fmOpenRead or fmShareDenyNone);
+      try
+        SetLength(Html, FS.Size);
+        FS.ReadBuffer(Html[1], FS.Size);
+      finally
+        FS.Free;
+      end;
+      Check(Pos('<title>Castalia TODO</title>', Html) > 0);
+    finally
+      R.Free;
+    end;
+    R := Call('GET', '/api/todos');
+    try
+      CheckEquals(200, R.Status, 'API route still wins over the file catch-all');
+      CheckEquals('{"data":[],"meta":{"total":0}}', R.Body);
+    finally
+      R.Free;
+    end;
   finally
-    R.Free;
+    Static.Free;
   end;
 end;
 

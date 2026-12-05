@@ -42,6 +42,13 @@ function AnsiToCStr(const S: AnsiString): TCString;
 // TCString -> System-codepage AnsiString (lossy for unmappable characters).
 function CStrToAnsi(const S: TCString): AnsiString;
 
+// TCString -> the string the Windows file APIs expect (FileExists, TFileStream...).
+// D7: the ANSI code page (TCString is UTF-8 there). Modern: unchanged.
+function CStrToFileName(const S: TCString): string;
+
+// The reverse: a file name from the OS -> TCString.
+function FileNameToCStr(const S: string): TCString;
+
 implementation
 
 function CStrToUtf8(const S: TCString): TUtf8Bytes;
@@ -68,6 +75,24 @@ begin
   Result := UnicodeString(S);
 {$ELSE}
   Result := UTF8Encode(WideString(S));
+{$ENDIF}
+end;
+
+function CStrToFileName(const S: TCString): string;
+begin
+{$IFDEF CASTALIA_MODERN}
+  Result := S;
+{$ELSE}
+  Result := CStrToAnsi(S);
+{$ENDIF}
+end;
+
+function FileNameToCStr(const S: string): TCString;
+begin
+{$IFDEF CASTALIA_MODERN}
+  Result := S;
+{$ELSE}
+  Result := AnsiToCStr(S);
 {$ENDIF}
 end;
 

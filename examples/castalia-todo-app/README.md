@@ -2,7 +2,7 @@
 
 A todo list whose data lives in a JSON file. It uses what the framework has
 today: configuration, the service container, the router, and the JSON helpers.
-It also serves a small web page, so you can use it from a browser.
+It also serves a small web page from `public/`, so you can use it from a browser.
 
 ## Build and run
 
@@ -22,13 +22,14 @@ current directory.
 | Setting | `todo.ini` | Environment variable | Default |
 |---------|------------|----------------------|---------|
 | port | `port=8081` | `CASTALIA_PORT` | `8081` |
+| static folder | `[static]` `dir=public` | `CASTALIA_STATIC_DIR` | `public` |
 | todo file | `[todos]` `file=todos.json` | `CASTALIA_TODOS_FILE` | `todos.json` |
 
 ## API
 
 | Method and path | Body | Result |
 |-----------------|------|--------|
-| `GET /` | | the HTML page |
+| `GET /` | | `public/index.html` (any file in `public/` is served) |
 | `GET /api/todos` | | `{"data":[...],"meta":{"total":N}}`; `?done=true` or `?done=false` filters |
 | `GET /api/todos/:id` | | `{"data":{...}}` or 404 |
 | `POST /api/todos` | `{"title":"Buy milk"}` | 201, `Location` header, the new todo |
@@ -57,7 +58,7 @@ There is no authentication. Anyone who can reach the port can change the list.
 | `CastaliaTodoApp.dpr` | loads config, registers `ITodoStore` as a **singleton** in `App.Container`, registers routes, starts the server |
 | `TodoStore.pas` | `ITodoStore` and `TJsonFileTodoStore`, which keeps the list in memory and rewrites the file after each change |
 | `TodoController.pas` | stateless handlers; each request gets the store with `Req.Scope.Require(ITodoStore, Store)` |
-| `TodoPage.pas` | the web page as a Pascal string constant (plain HTML plus `fetch`) |
+| `public/index.html` | the web page (plain HTML plus `fetch`), served by `CastaliaStatic` |
 
 Things worth copying:
 
@@ -73,6 +74,9 @@ Things worth copying:
   overwritten.
 - **Fail early.** The `.dpr` resolves the store once before starting, so a bad
   file is reported at startup rather than on the first request.
+- **Static files last.** The `.dpr` mounts `public/` at the site root *after* the API
+  routes, because the first matching route wins. Edit `public/index.html` and reload;
+  no rebuild is needed.
 - **UTF-8.** Titles are `TCString` (see `docs/strings.md`). Non-ASCII text is
   stored in the file as `\uXXXX` escapes and round-trips correctly.
 
@@ -83,8 +87,8 @@ Things worth copying:
 - Ids come from the highest id in the file. If you delete the newest todo and
   restart, its id is reused.
 - Windows only (`MoveFileEx`).
-- The page is served by the app itself because the framework has no static file
-  support yet. Edit `TodoPage.pas` to change it; each line is one string literal.
+- Only `public/` is served, and the data file and sources are outside it. Keep it that
+  way: do not point the static folder at a directory holding `todos.json`.
 
 ## Tests
 

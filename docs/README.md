@@ -8,6 +8,7 @@ actually built.
 |------|------|----------------|
 | [HTTP layer](http.md) | `CastaliaHttp`, `CastaliaApp` | request/response types, `EHttpError`, the Indy-backed app, built-in middleware |
 | [Router and middleware](router.md) | `CastaliaRouter` | verbs, `:param` paths, groups, the middleware pipeline |
+| [Static files](static.md) | `CastaliaStatic` | serving a folder: MIME types, ETag/304, path-traversal protection |
 | [JSON](json.md) | `CastaliaJson` | `JsonStr`, `JsonParseFlat`, UTF-8 handling over json4delphi |
 | [Strings](strings.md) | `CastaliaStrings` | `TCString`, the UTF-8 convention, edge converters |
 | [Configuration](configuration.md) | `CastaliaConfig` | INI files with environment overrides |

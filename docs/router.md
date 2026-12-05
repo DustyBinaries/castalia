@@ -48,6 +48,24 @@ server starts.
 Constraints (`:id` must be numeric), named routes and route caching are planned
 (roadmap phase 3) but not built.
 
+### Wildcard segments
+
+A last segment starting with `*` captures the **rest of the path**, joined with `/`,
+and may be empty:
+
+```pascal
+Router.Get('/files/*path', Serve);   // /files/a/b.txt -> path = 'a/b.txt'
+                                     // /files         -> path = ''
+Router.Get('/*path', Serve);         // everything, including '/'
+```
+
+- It must be the last segment; registering `/a/*x/b` raises an exception.
+- It combines with `:params` (`/u/:id/files/*rest`).
+- It is a catch-all, so register it **after** the specific routes: the first match
+  wins. [Static files](static.md) use this.
+- The captured text is not decoded or sanitised by the router. Never use it as a file
+  name without validating it (the static file handler does).
+
 ### Groups
 
 `Group` pushes a path prefix and `EndGroup` pops it. Groups nest.
@@ -77,7 +95,9 @@ not scoped to groups; it is global.
 1. Runs every middleware in registration order.
 2. If a middleware sets `Proceed := False`, dispatch stops there and the
    response is left as that middleware wrote it.
-3. Otherwise finds the matching route and calls its handler.
+3. Otherwise finds the matching route and calls its handler. A `HEAD` request matches
+   `GET` routes too (an explicit `HEAD` route registered earlier still wins), and the
+   server sends no body for it.
 4. If the path matched a route but not for this method, responds **405** with
    an `Allow` header listing the methods that do match.
 5. If no route matched, responds **404** (`{"error":"Route not found"}`).

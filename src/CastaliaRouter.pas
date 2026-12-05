@@ -69,6 +69,8 @@ end;
 { TRoute }
 
 constructor TRoute.Create(const AMethod, APattern: TCString; AHandler: TRouteHandler);
+var
+  I: Integer;
 begin
   inherited Create;
   FMethod := UpperCase(AMethod);
@@ -76,6 +78,10 @@ begin
   FHandler := AHandler;
   FSegments := TStringList.Create;
   SplitPath(APattern, FSegments);
+  for I := 0 to FSegments.Count - 2 do
+    if (FSegments[I] <> '') and (FSegments[I][1] = '*') then
+      raise Exception.Create('Route "' + APattern +
+        '": a *wildcard segment must be the last one');
 end;
 
 destructor TRoute.Destroy;
@@ -87,18 +93,42 @@ end;
 function TRoute.Match(const APath: TCString; AParams: TStrings): Boolean;
 var
   Parts: TStringList;
-  I: Integer;
+  I, Fixed: Integer;
+  Wild: Boolean;
+  Rest: TCString;
 begin
   Result := False;
   Parts := TStringList.Create;
   try
     SplitPath(APath, Parts);
-    if Parts.Count <> FSegments.Count then Exit;
-    for I := 0 to FSegments.Count - 1 do
+    Wild := (FSegments.Count > 0) and (FSegments[FSegments.Count - 1] <> '') and
+            (FSegments[FSegments.Count - 1][1] = '*');
+    if Wild then
+    begin
+      { "*name" as the last segment takes the rest of the path (zero or more segments) }
+      if Parts.Count < FSegments.Count - 1 then Exit;
+      Fixed := FSegments.Count - 1;
+    end
+    else
+    begin
+      if Parts.Count <> FSegments.Count then Exit;
+      Fixed := FSegments.Count;
+    end;
+    for I := 0 to Fixed - 1 do
       if (FSegments[I] <> '') and (FSegments[I][1] = ':') then
         AParams.Values[Copy(FSegments[I], 2, MaxInt)] := Parts[I]
       else if FSegments[I] <> Parts[I] then
         Exit;
+    if Wild then
+    begin
+      Rest := '';
+      for I := Fixed to Parts.Count - 1 do
+      begin
+        if I > Fixed then Rest := Rest + '/';
+        Rest := Rest + Parts[I];
+      end;
+      AParams.Values[Copy(FSegments[Fixed], 2, MaxInt)] := Rest;
+    end;
     Result := True;
   finally
     Parts.Free;
@@ -194,7 +224,8 @@ begin
     Req.RouteParams.Clear;
     if Route.Match(Req.Path, Req.RouteParams) then
     begin
-      if Route.Method = Req.Method then
+      if (Route.Method = Req.Method) or
+         ((Req.Method = 'HEAD') and (Route.Method = 'GET')) then
       begin
         Route.Handler(Req, Res);
         Exit;

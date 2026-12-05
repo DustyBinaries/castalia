@@ -26,6 +26,15 @@ function AnsiToCStr(const S: AnsiString): TCString;   // system-codepage input
 function CStrToAnsi(const S: TCString): AnsiString;   // lossy for unmappable chars
 ```
 
+```pascal
+function CStrToFileName(const S: TCString): string;   // for FileExists, TFileStream, ...
+function FileNameToCStr(const S: string): TCString;   // a name coming from the OS
+```
+
+Use these for **file names**. On D7 the Windows file APIs expect the ANSI code page,
+not UTF-8, so a `TCString` file name must be converted first (they are identity
+functions on modern Delphi).
+
 `TUtf8Bytes` is an `AnsiString` carrying raw UTF-8 on every compiler. On D7 the
 UTF-8 converters are no-ops, so they cost nothing.
 

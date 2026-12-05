@@ -9,6 +9,7 @@ uses
   TestFramework,
   TextTestRunner,
   TestCastaliaStrings in 'TestCastaliaStrings.pas',
+  TestCastaliaStatic in 'TestCastaliaStatic.pas',
   TestCastaliaApp in 'TestCastaliaApp.pas',
   TestCastaliaContainer in 'TestCastaliaContainer.pas',
   TestCastaliaConfig in 'TestCastaliaConfig.pas',
@@ -18,7 +19,6 @@ uses
   TestUsersApi in 'TestUsersApi.pas',
   TestTodoApp in 'TestTodoApp.pas',
   TodoStore in '..\examples\castalia-todo-app\TodoStore.pas',
-  TodoPage in '..\examples\castalia-todo-app\TodoPage.pas',
   TodoController in '..\examples\castalia-todo-app\TodoController.pas',
   UserController in '..\examples\castalia-users-api\UserController.pas',
   ApiKeyGuard in '..\examples\castalia-users-api\ApiKeyGuard.pas';

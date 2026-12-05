@@ -19,7 +19,6 @@ type
     procedure ReadBody(Req: TCastaliaRequest; Data: TStrings);
   public
     procedure RegisterRoutes(ARouter: TCastaliaRouter);
-    procedure Page(Req: TCastaliaRequest; Res: TCastaliaResponse);
     procedure Index(Req: TCastaliaRequest; Res: TCastaliaResponse);
     procedure Show(Req: TCastaliaRequest; Res: TCastaliaResponse);
     procedure Add(Req: TCastaliaRequest; Res: TCastaliaResponse);
@@ -32,12 +31,8 @@ const
 
 implementation
 
-uses
-  TodoPage;
-
 procedure TTodoController.RegisterRoutes(ARouter: TCastaliaRouter);
 begin
-  ARouter.Get('/', Page);
   ARouter.Group('/api/todos');
   try
     ARouter.Get('', Index);
@@ -73,13 +68,6 @@ procedure TTodoController.ReadBody(Req: TCastaliaRequest; Data: TStrings);
 begin
   if not JsonParseFlat(Req.Body, Data) then
     raise EHttpError.Create(400, 'Body must be a flat JSON object');
-end;
-
-procedure TTodoController.Page(Req: TCastaliaRequest; Res: TCastaliaResponse);
-begin
-  Res.Status := 200;
-  Res.ContentType := 'text/html; charset=utf-8';
-  Res.Body := TodoPageHtml;
 end;
 
 procedure TTodoController.Index(Req: TCastaliaRequest; Res: TCastaliaResponse);

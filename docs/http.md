@@ -40,6 +40,8 @@ Defaults: status 200, content type `application/json; charset=utf-8`, empty body
 | `Json(Status, JsonText)` | sets status, JSON content type and the body to `JsonText` (already-serialized JSON) |
 | `Error(Status, Message)` | `Json(Status, '{"error":"<escaped message>"}')` |
 | `NoContent` | status 204, empty body |
+| `SendFile(FileName, ContentType)` | streams a file from disk as the body (status 200). See below |
+| `Header(Name)` | reads back a header set with `SetHeader` (`''` if absent) |
 | `SetHeader(Name, Value)` | sets a response header; setting the same name again replaces it |
 | `Status`, `Body`, `ContentType` | read/write properties for anything else |
 
@@ -48,6 +50,12 @@ Res.Json(201, '{"data":' + ToJson(User) + '}');
 Res.Error(404, 'User not found');
 Res.SetHeader('Allow', 'GET, POST');
 ```
+
+`SendFile` is binary-safe and does not load the file into memory; `FilePath` holds the
+OS file name. `Json`, `Error` and `NoContent` clear it. If the file cannot be opened
+when the response is written (deleted or locked in the meantime), the client gets a
+`404 {"error":"File not available"}` instead. The `Content-Length` is the file size,
+so a `HEAD` request reports it too. [Static files](static.md) builds on this.
 
 Build JSON text with [`JsonStr`](json.md) for strings so quotes and non-ASCII
 text are escaped correctly.
@@ -113,8 +121,7 @@ it outside development.
 
 ## Not built yet
 
-Form and multipart bodies, cookies, uploads, redirects and downloads, static
-files, gzip, 404/500 HTML pages, TLS and Windows Service hosting (roadmap phase
+Form and multipart bodies, cookies, uploads, redirects, gzip, `Range` requests, 404/500 HTML pages, TLS and Windows Service hosting (roadmap phase
 2). For TLS and static files the roadmap recommends running behind nginx or
 Caddy.
 

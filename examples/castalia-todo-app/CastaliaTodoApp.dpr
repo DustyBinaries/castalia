@@ -2,6 +2,7 @@ program CastaliaTodoApp;
 
 { Todo list backed by a JSON file. Shows the framework end to end:
     config      todo.ini + CASTALIA_* environment overrides  (CastaliaConfig)
+    static      the web page is public\index.html              (CastaliaStatic)
     container   the todo store is a singleton service         (CastaliaContainer)
     router      REST routes in a group                        (CastaliaRouter)
     json        todos read from / written to a file           (CastaliaJson) }
@@ -16,9 +17,9 @@ uses
   CastaliaContainer in '..\..\src\CastaliaContainer.pas',
   CastaliaHttp in '..\..\src\CastaliaHttp.pas',
   CastaliaRouter in '..\..\src\CastaliaRouter.pas',
+  CastaliaStatic in '..\..\src\CastaliaStatic.pas',
   CastaliaApp in '..\..\src\CastaliaApp.pas',
   TodoStore in 'TodoStore.pas',
-  TodoPage in 'TodoPage.pas',
   TodoController in 'TodoController.pas';
 
 type
@@ -46,16 +47,18 @@ var
   Config: TCastaliaConfig;
   App: TCastaliaApp;
   Services: TTodoServices;
+  Static: TCastaliaStaticFiles;
   Todos: TTodoController;
   Store: ITodoStore;
   Port: Integer;
-  FileName: string;
+  FileName, StaticDir: string;
 begin
   Config := TCastaliaConfig.Create;
   try
     Config.LoadFromFile('todo.ini');                 { optional }
     Port := Config.GetInt('port', 8081);             { CASTALIA_PORT }
     FileName := Config.Get('todos.file', 'todos.json');   { CASTALIA_TODOS_FILE }
+    StaticDir := Config.Get('static.dir', 'public');      { CASTALIA_STATIC_DIR }
   finally
     Config.Free;
   end;
@@ -63,6 +66,7 @@ begin
   App := TCastaliaApp.Create(Port);
   Services := TTodoServices.Create(FileName);
   Todos := TTodoController.Create;
+  Static := TCastaliaStaticFiles.Create(StaticDir);   { raises if the folder is missing }
   try
     App.Container.AddSingleton(ITodoStore, Services.MakeStore);
     { resolve once now: a corrupt todo file stops startup with a clear message
@@ -71,6 +75,8 @@ begin
     Store := nil;
     App.Router.Use(App.LogMiddleware);
     Todos.RegisterRoutes(App.Router);
+    { last: the first matching route wins, so the API keeps priority over files }
+    Static.Mount(App.Router, '');
 
     App.Start;
     WriteLn('Castalia TODO on http://localhost:', Port, '  file: ', FileName,
@@ -78,6 +84,7 @@ begin
     ReadLn;
     App.Stop;
   finally
+    Static.Free;
     Todos.Free;
     Services.Free;
     App.Free;

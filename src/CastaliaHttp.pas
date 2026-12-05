@@ -56,10 +56,17 @@ type
     FBody: TCString;
     FContentType: TCString;
     FHeaders: TStringList;
+    FFilePath: string;       { an OS file name (see CStrToFileName), not UTF-8 text }
   public
     constructor Create;
     destructor Destroy; override;
     procedure SetHeader(const AName, AValue: TCString);
+    { Response header set earlier with SetHeader; '' if absent. }
+    function Header(const AName: TCString): TCString;
+    { Streams a file as the body (binary-safe, not loaded into memory). Sets
+      status 200 and the content type. If the file cannot be opened when the
+      response is written, the client gets a 404 JSON error instead. }
+    procedure SendFile(const AFileName: string; const AContentType: TCString);
     procedure Json(AStatus: Integer; const AJson: TCString);
     procedure Error(AStatus: Integer; const AMessage: TCString);
     procedure NoContent;
@@ -67,6 +74,7 @@ type
     property Status: Integer read FStatus write FStatus;
     property Body: TCString read FBody write FBody;
     property ContentType: TCString read FContentType write FContentType;
+    property FilePath: string read FFilePath;
   end;
 
 implementation
@@ -194,11 +202,26 @@ begin
   FHeaders.Values[AName] := AValue;
 end;
 
+function TCastaliaResponse.Header(const AName: TCString): TCString;
+begin
+  Result := FHeaders.Values[AName];
+end;
+
+procedure TCastaliaResponse.SendFile(const AFileName: string;
+  const AContentType: TCString);
+begin
+  FStatus := 200;
+  FContentType := AContentType;
+  FBody := '';
+  FFilePath := AFileName;
+end;
+
 procedure TCastaliaResponse.Json(AStatus: Integer; const AJson: TCString);
 begin
   FStatus := AStatus;
   FContentType := 'application/json; charset=utf-8';
   FBody := AJson;
+  FFilePath := '';
 end;
 
 procedure TCastaliaResponse.Error(AStatus: Integer; const AMessage: TCString);
@@ -210,19 +233,39 @@ procedure TCastaliaResponse.NoContent;
 begin
   FStatus := 204;
   FBody := '';
+  FFilePath := '';
 end;
 
 procedure TCastaliaResponse.WriteTo(AInfo: TIdHTTPResponseInfo);
 var
   I: Integer;
   Stream: TMemoryStream;
+  FileStream: TFileStream;
   Raw: TUtf8Bytes;
 begin
   AInfo.ResponseNo := FStatus;
   AInfo.ContentType := FContentType;
   for I := 0 to FHeaders.Count - 1 do
     AInfo.CustomHeaders.AddValue(FHeaders.Names[I], FHeaders.Values[FHeaders.Names[I]]);
-  if (FBody <> '') and (FStatus <> 204) then
+  if (FFilePath <> '') and (FStatus = 200) then
+  begin
+    try
+      FileStream := TFileStream.Create(FFilePath, fmOpenRead or fmShareDenyNone);
+    except
+      on EFOpenError do
+      begin
+        { file vanished or is locked between the check and now }
+        AInfo.ResponseNo := 404;
+        AInfo.ContentType := 'application/json; charset=utf-8';
+        AInfo.ContentText := '{"error":"File not available"}';
+        Exit;
+      end;
+    end;
+    AInfo.ContentStream := FileStream;
+    AInfo.FreeContentStream := True;
+    AInfo.ContentLength := FileStream.Size;   { so HEAD reports the size GET would send }
+  end
+  else if (FBody <> '') and (FStatus <> 204) then
   begin
     { raw UTF-8 bytes - avoids any Ansi/Unicode re-encoding by Indy }
     Raw := CStrToUtf8(FBody);
