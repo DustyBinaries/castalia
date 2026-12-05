@@ -2,7 +2,7 @@
 
 A todo list whose data lives in a JSON file. It uses what the framework has
 today: configuration, the service container, the router, and the JSON helpers.
-It also serves a small web page from `public/`, so you can use it from a browser.
+Its pages are Glass Bead templates (`views/`), so you can use it from a browser.
 
 ## Build and run
 
@@ -26,6 +26,7 @@ current directory.
 | todo file | `[todos]` `file=todos.json` | `CASTALIA_TODOS_FILE` | `todos.json` |
 | session folder | `[session]` `dir=sessions` | `CASTALIA_SESSION_DIR` | `sessions` |
 | session signing key | `[app]` `key=...` | `CASTALIA_APP_KEY` | built-in dev key (warns) |
+| views folder | `[views]` `dir=views` | `CASTALIA_VIEWS_DIR` | `views` |
 | login user | `[auth]` `user=admin` | `CASTALIA_AUTH_USER` | `admin` |
 | login password | `[auth]` `password=...` | `CASTALIA_AUTH_PASSWORD` | random, printed at startup |
 
@@ -35,7 +36,7 @@ current directory.
 
 | Method and path | Body | Result |
 |-----------------|------|--------|
-| `GET /` | | `public/index.html` (any file in `public/` is served) |
+| `GET /` | | the page, rendered from `views/todos.html` (any file in `public/` is served, e.g. `/app.js`) |
 | `GET /api/todos` | | `{"data":[...],"meta":{"total":N}}`; `?done=true` or `?done=false` filters |
 | `GET /api/todos/:id` | | `{"data":{...}}` or 404 |
 | `POST /api/todos` | `{"title":"Buy milk"}` | 201, `Location` header, the new todo |
@@ -71,7 +72,9 @@ The whole site is behind a login (`TodoAuth.pas`): sessions, then CSRF, then `Au
 | `TodoStore.pas` | `ITodoStore` and `TJsonFileTodoStore`, which keeps the list in memory and rewrites the file after each change |
 | `TodoController.pas` | a `TCastaliaController`: published methods `Index`, `Show`, `Store`, `Update`, `Delete` are the actions, registered by `Router.Resource('/api/todos', TTodoController)`; the published `Id` property is filled from `:id`; the store comes from `Require(ITodoStore, ...)` |
 | `TodoAuth.pas` | `TTodoAuth`: installs the session/CSRF/auth middleware in order and the `/login`, `/logout`, `/api/csrf` routes |
-| `public/index.html` | the web page (plain HTML plus `fetch`), served by `CastaliaStatic` |
+| `TodoPages.pas` | `TTodoPages.Home`: loads the todos and renders `views/todos.html` |
+| `views/` | Glass Bead templates: `layouts/main.html` (CSS, CSRF meta tag, `@yield` slots), `login.html` and `todos.html` (`@extends` the layout), `partials/todo.html` (`@include`d per row) |
+| `public/app.js` | the page script (plain `fetch` against the JSON API, CSRF token read from the meta tag), served by `CastaliaStatic` |
 
 Things worth copying:
 

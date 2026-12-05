@@ -23,7 +23,7 @@ unit CastaliaGlassBead;
 interface
 
 uses
-  SysUtils, Classes, Contnrs, Variants, TypInfo, CastaliaStrings;
+  SysUtils, Classes, Contnrs, SyncObjs, Variants, TypInfo, CastaliaStrings;
 
 type
   { Raised for a template that does not parse. Message reads
@@ -87,19 +87,52 @@ type
     function AddMap: TGlassValue;
   end;
 
+  TGlassEngine = class;
+
   { A parsed template. Create parses (raises EGlassError); Render is thread-safe. }
   TGlassTemplate = class
   private
     FRoot: TObject;
     FName: string;
+    FExtends: TCString;       { view named by @extends, or '' }
+    FExtendsLine: Integer;
   public
     { AName appears in error messages: a file name, or any label. }
     constructor Create(const ASource: TCString; const AName: string = 'template');
     destructor Destroy; override;
-    class function FromFile(const AFileName: string): TGlassTemplate;
-    { AData is a map (or nil for no data). Not freed. }
-    function Render(AData: TGlassValue): TCString;
+    { AName '' = the file's name. }
+    class function FromFile(const AFileName: string; const AName: string = ''): TGlassTemplate;
+    { AData is a map (or nil for no data). Not freed. @extends and @include need
+      AEngine (a template rendered without one raises EGlassError for them). }
+    function Render(AData: TGlassValue; AEngine: TGlassEngine = nil): TCString;
     property Name: string read FName;
+  end;
+
+  { Finds views by name in a folder: 'layouts.main' is <root>ayoutsmain.html.
+    Parsed templates are cached; with AutoReload (the default) a changed file is parsed
+    again on its next use. Thread-safe. Replaced templates are kept until the engine is
+    freed (another thread may still be rendering one), so a development server that
+    reloads often grows a little; set AutoReload to False in production. }
+  TGlassEngine = class
+  private
+    FRoot: string;
+    FExtension: string;
+    FAutoReload: Boolean;
+    FLock: TCriticalSection;
+    FCache: TStringList;       { view name -> entry }
+    FOld: TObjectList;         { replaced templates }
+    function PathOf(const AName: TCString; out ARelative: string): string;
+  public
+    constructor Create(const ARoot: string; const AExtension: string = '.html');
+    destructor Destroy; override;
+    { nil when there is no such view (or the name is not valid); EGlassError when the
+      file does not parse. }
+    function Find(const AName: TCString): TGlassTemplate;
+    { Like Find but raises EGlassError when the view is missing. }
+    function Template(const AName: TCString): TGlassTemplate;
+    function Render(const AName: TCString; AData: TGlassValue): TCString;
+    procedure Flush;
+    property AutoReload: Boolean read FAutoReload write FAutoReload;
   end;
 
 { One-shot: parse and render. }
@@ -460,6 +493,11 @@ type
     FArena: TObjectList;     { owns every value computed during this render }
     FBuf: TCString;
     FLen: Integer;
+    FEngine: TGlassEngine;
+    FDepth: Integer;
+    FCollecting: Integer;    { >0: only gathering @section blocks, output is dropped }
+    FCurName: string;
+    FSections: TStringList;  { name -> TGNodeList (not owned) }
   public
     constructor Create(ARoot: TGlassValue);
     destructor Destroy; override;
@@ -472,6 +510,9 @@ type
     function IterItem(AValue: TGlassValue; AIndex: Integer): TGlassValue;
     procedure Write(const S: TCString);
     function Output: TCString;
+    function FindSection(const AName: TCString): TObject;
+    procedure DefineSection(const AName: TCString; ABody: TObject);
+    function LoadView(const AName: TCString; ALine: Integer): TGlassTemplate;
     property Scopes: TObjectList read FScopes;
   end;
 
@@ -487,10 +528,13 @@ begin
   FRoot := ARoot;
   FScopes := TObjectList.Create(True);
   FArena := TObjectList.Create(True);
+  FSections := TStringList.Create;
+  FCurName := 'template';
 end;
 
 destructor TGRun.Destroy;
 begin
+  FSections.Free;
   FScopes.Free;
   FArena.Free;
   inherited Destroy;
@@ -603,7 +647,7 @@ procedure TGRun.Write(const S: TCString);
 var
   Need, NewSize: Integer;
 begin
-  if S = '' then Exit;
+  if (S = '') or (FCollecting > 0) then Exit;
   Need := FLen + Length(S);
   if Need > Length(FBuf) then
   begin
@@ -619,6 +663,30 @@ end;
 function TGRun.Output: TCString;
 begin
   Result := Copy(FBuf, 1, FLen);
+end;
+
+function TGRun.FindSection(const AName: TCString): TObject;
+var
+  I: Integer;
+begin
+  I := FSections.IndexOf(AName);
+  if I >= 0 then Result := FSections.Objects[I] else Result := nil;
+end;
+
+procedure TGRun.DefineSection(const AName: TCString; ABody: TObject);
+begin
+  if FSections.IndexOf(AName) < 0 then      { the child defined it first: it wins }
+    FSections.AddObject(AName, ABody);
+end;
+
+function TGRun.LoadView(const AName: TCString; ALine: Integer): TGlassTemplate;
+begin
+  if FEngine = nil then
+    raise EGlassError.CreateAt(FCurName, ALine,
+      '@extends and @include need a TGlassEngine: render through TGlassEngine.Render');
+  Result := FEngine.Find(AName);
+  if Result = nil then
+    raise EGlassError.CreateAt(FCurName, ALine, 'View "' + AName + '" not found');
 end;
 
 { ---- expressions ---- }
@@ -834,6 +902,8 @@ end;
 
 { ---- nodes ---- }
 
+procedure RenderTemplate(R: TGRun; T: TGlassTemplate); forward;
+
 type
   TGNode = class
   public
@@ -872,6 +942,36 @@ type
     FElse: TGNodeList;
   public
     constructor Create;
+    destructor Destroy; override;
+    procedure Render(R: TGRun); override;
+  end;
+
+  TGInclude = class(TGNode)
+  private
+    FView: TCString;
+  public
+    constructor Create(const AView: TCString);
+    procedure Render(R: TGRun); override;
+  end;
+
+  TGYield = class(TGNode)
+  private
+    FSection: TCString;
+    FDefault: TGExpr;
+  public
+    constructor Create(const ASection: TCString; ADefault: TGExpr);
+    destructor Destroy; override;
+    procedure Render(R: TGRun); override;
+  end;
+
+  { A named block. In a template that extends another it is only collected; anywhere
+    else it prints the child's version when there is one, else its own body. }
+  TGSection = class(TGNode)
+  private
+    FSection: TCString;
+    FBody: TGNodeList;
+  public
+    constructor Create(const ASection: TCString; ABody: TGNodeList);
     destructor Destroy; override;
     procedure Render(R: TGRun); override;
   end;
@@ -969,6 +1069,67 @@ begin
   inherited Destroy;
 end;
 
+constructor TGInclude.Create(const AView: TCString);
+begin
+  inherited Create;
+  FView := AView;
+end;
+
+procedure TGInclude.Render(R: TGRun);
+begin
+  RenderTemplate(R, R.LoadView(FView, Line));
+end;
+
+constructor TGYield.Create(const ASection: TCString; ADefault: TGExpr);
+begin
+  inherited Create;
+  FSection := ASection;
+  FDefault := ADefault;
+end;
+
+destructor TGYield.Destroy;
+begin
+  FDefault.Free;
+  inherited Destroy;
+end;
+
+procedure TGYield.Render(R: TGRun);
+var
+  Body: TObject;
+begin
+  Body := R.FindSection(FSection);
+  if Body <> nil then
+    TGNodeList(Body).RenderAll(R)
+  else if FDefault <> nil then
+    R.Write(GlassEscape(FDefault.Eval(R).AsText));
+end;
+
+constructor TGSection.Create(const ASection: TCString; ABody: TGNodeList);
+begin
+  inherited Create;
+  FSection := ASection;
+  FBody := ABody;
+end;
+
+destructor TGSection.Destroy;
+begin
+  FBody.Free;
+  inherited Destroy;
+end;
+
+procedure TGSection.Render(R: TGRun);
+var
+  Mine: TObject;
+begin
+  if R.FCollecting > 0 then
+    R.DefineSection(FSection, FBody)
+  else
+  begin
+    Mine := R.FindSection(FSection);
+    if Mine <> nil then TGNodeList(Mine).RenderAll(R) else FBody.RenderAll(R);
+  end;
+end;
+
 procedure TGForeach.Render(R: TGRun);
 var
   V: TGlassValue;
@@ -1013,6 +1174,14 @@ type
     FLen: Integer;
     FLineAt: Integer;         { cache: line number of position FLineAtPos }
     FLineAtPos: Integer;
+    FNesting: Integer;        { blocks open around the current position }
+    FDirEnd: Integer;         { position right after the last directive read }
+    FExtends: TCString;
+    FExtendsLine: Integer;
+    function StaticName(const ADirective: string; const AText: TCString;
+      ALine: Integer): TCString;
+    procedure SplitArgs(const AText: TCString; out AFirst, ARest: TCString);
+    function ParseSection(ALine: Integer; const AArgs: TCString): TGNode;
     function LineAt(APos: Integer): Integer;
     procedure Fail(ALine: Integer; const AMsg: string);
     function ParseExpr(const AText: TCString; ALine: Integer): TGExpr;
@@ -1024,6 +1193,8 @@ type
   public
     constructor Create(const ASrc: TCString; const AName: string);
     function Parse: TGNodeList;
+    property Extends: TCString read FExtends;
+    property ExtendsLine: Integer read FExtendsLine;
   end;
 
   { one expression, recursive descent }
@@ -1404,6 +1575,98 @@ begin
   FPos := P;
 end;
 
+{ A quoted literal (the view or section name) -> its text. }
+function TGParser.StaticName(const ADirective: string; const AText: TCString;
+  ALine: Integer): TCString;
+var
+  E: TGExpr;
+begin
+  E := ParseExpr(AText, ALine);
+  try
+    if not ((E is TGLiteral) and (TGLiteral(E).FValue.Kind = gkScalar) and
+            VarIsStr(TGLiteral(E).FValue.Scalar)) then
+      Fail(ALine, '@' + ADirective + ' needs a quoted name, e.g. @' + ADirective + '(''layouts.main'')');
+    Result := TGLiteral(E).FValue.AsText;
+    if Result = '' then Fail(ALine, '@' + ADirective + ' needs a name');
+  finally
+    E.Free;
+  end;
+end;
+
+{ "a, b" -> a and b, splitting at the first comma outside quotes and parentheses. }
+procedure TGParser.SplitArgs(const AText: TCString; out AFirst, ARest: TCString);
+var
+  I, Depth: Integer;
+  Quote: TCChar;
+begin
+  Depth := 0;
+  I := 1;
+  while I <= Length(AText) do
+  begin
+    case AText[I] of
+      '(': Inc(Depth);
+      ')': Dec(Depth);
+      '''', '"':
+        begin
+          Quote := AText[I];
+          Inc(I);
+          while (I <= Length(AText)) and (AText[I] <> Quote) do
+          begin
+            if AText[I] = '\' then Inc(I);
+            Inc(I);
+          end;
+        end;
+      ',':
+        if Depth = 0 then
+        begin
+          AFirst := Copy(AText, 1, I - 1);
+          ARest := Copy(AText, I + 1, MaxInt);
+          Exit;
+        end;
+    end;
+    Inc(I);
+  end;
+  AFirst := AText;
+  ARest := '';
+end;
+
+{ A section: name, then a body up to the end marker, or a second argument with no end marker. }
+function TGParser.ParseSection(ALine: Integer; const AArgs: TCString): TGNode;
+var
+  First, Rest: TCString;
+  Name: TCString;
+  Body: TGNodeList;
+  Echo: TGNode;
+  Hit, HitArgs: string;
+  HitLine: Integer;
+begin
+  SplitArgs(AArgs, First, Rest);
+  Name := StaticName('section', First, ALine);
+  if Trim(Rest) <> '' then
+  begin
+    Body := TGNodeList.Create;
+    try
+      Echo := TGEcho.Create(ParseExpr(Rest, ALine), False);
+      Echo.Line := ALine;
+      Body.Add(Echo);
+    except
+      Body.Free;
+      raise;
+    end;
+  end
+  else
+  begin
+    Inc(FNesting);
+    try
+      Body := ParseNodes('endsection', Hit, HitArgs, HitLine, 'endsection for the @section', ALine);
+    finally
+      Dec(FNesting);
+    end;
+  end;
+  Result := TGSection.Create(Name, Body);
+  Result.Line := ALine;
+end;
+
 function TGParser.Parse: TGNodeList;
 var
   Hit, HitArgs: string;
@@ -1420,6 +1683,8 @@ var
   Args: TCString;
   Quote: TCChar;
   Node: TGNode;
+  FirstArg, RestArg: TCString;
+  DefaultExpr: TGExpr;
 
   procedure Flush(UpTo: Integer);
   var
@@ -1531,22 +1796,26 @@ begin
           { Right after a word character it is an address (user@host), not a directive,
             except for a closing/branch word the open block is waiting for ("x@endif"),
             unless it continues like an address ("a@else.org"). }
-          if (P > 1) and IsIdChar(FSrc[P - 1]) and
+          if (P > 1) and (P <> FDirEnd) and IsIdChar(FSrc[P - 1]) and
              not ((Pos(',' + Ident + ',', ',' + AStops + ',') > 0) and
                   ((Q > FLen) or ((FSrc[Q] <> '.') and (FSrc[Q] <> '-')))) then
             Ident := '';
           if (Ident = 'if') or (Ident = 'elseif') or (Ident = 'else') or (Ident = 'endif') or
-             (Ident = 'foreach') or (Ident = 'empty') or (Ident = 'endforeach') then
+             (Ident = 'foreach') or (Ident = 'empty') or (Ident = 'endforeach') or
+             (Ident = 'extends') or (Ident = 'section') or (Ident = 'endsection') or
+             (Ident = 'yield') or (Ident = 'include') then
           begin
             Flush(P);
             Line := LineAt(P);
             FPos := Q;
             Args := '';
-            if (Ident = 'if') or (Ident = 'elseif') or (Ident = 'foreach') then
+            if (Ident = 'if') or (Ident = 'elseif') or (Ident = 'foreach') or (Ident = 'extends') or
+               (Ident = 'section') or (Ident = 'yield') or (Ident = 'include') then
             begin
               Args := ReadArgs(Ident, Line);
               if FPos = Q then Fail(Line, '@' + Ident + ' needs "(...)"');
             end;
+            FDirEnd := FPos;
             if Pos(',' + Ident + ',', ',' + AStops + ',') > 0 then
             begin
               AHit := Ident;
@@ -1558,8 +1827,33 @@ begin
               Result.Add(ParseIf(Line, Args))
             else if Ident = 'foreach' then
               Result.Add(ParseForeach(Line, Args))
+            else if Ident = 'section' then
+              Result.Add(ParseSection(Line, Args))
+            else if Ident = 'include' then
+            begin
+              Node := TGInclude.Create(StaticName('include', Args, Line));
+              Node.Line := Line;
+              Result.Add(Node);
+            end
+            else if Ident = 'yield' then
+            begin
+              SplitArgs(Args, FirstArg, RestArg);
+              if Trim(RestArg) = '' then DefaultExpr := nil
+              else DefaultExpr := ParseExpr(RestArg, Line);
+              Node := TGYield.Create(StaticName('yield', FirstArg, Line), DefaultExpr);
+              Node.Line := Line;
+              Result.Add(Node);
+            end
+            else if Ident = 'extends' then
+            begin
+              if FNesting > 0 then Fail(Line, '@extends must be at the top level, not inside a block');
+              if FExtends <> '' then Fail(Line, 'A template can extend only one layout');
+              FExtends := StaticName('extends', Args, Line);
+              FExtendsLine := Line;
+            end
             else
               Fail(Line, 'Unexpected @' + Ident);
+            FDirEnd := FPos;
             TextStart := FPos;
           end
           else
@@ -1587,6 +1881,7 @@ var
   CondLine: Integer;
 begin
   N := TGIf.Create;
+  Inc(FNesting);
   try
     N.Line := ALine;
     Cond := AArgs;
@@ -1608,9 +1903,11 @@ begin
       end;
     end;
   except
+    Dec(FNesting);
     N.Free;
     raise;
   end;
+  Dec(FNesting);
   Result := N;
 end;
 
@@ -1658,6 +1955,7 @@ begin
       Fail(ALine, '"' + VarName + '" is not a valid loop variable name');
   if IsDigit(VarName[1]) then Fail(ALine, '"' + VarName + '" is not a valid loop variable name');
   N := TGForeach.Create;
+  Inc(FNesting);
   try
     N.Line := ALine;
     N.FVarName := VarName;
@@ -1666,9 +1964,11 @@ begin
     if Hit = 'empty' then
       N.FEmpty := ParseNodes('endforeach', Hit, HitArgs, HitLine, 'endforeach for the @foreach', ALine);
   except
+    Dec(FNesting);
     N.Free;
     raise;
   end;
+  Dec(FNesting);
   Result := N;
 end;
 
@@ -1683,6 +1983,8 @@ begin
   P := TGParser.Create(ASource, AName);
   try
     FRoot := P.Parse;
+    FExtends := P.Extends;
+    FExtendsLine := P.ExtendsLine;
   finally
     P.Free;
   end;
@@ -1694,7 +1996,8 @@ begin
   inherited Destroy;
 end;
 
-class function TGlassTemplate.FromFile(const AFileName: string): TGlassTemplate;
+class function TGlassTemplate.FromFile(const AFileName: string;
+  const AName: string): TGlassTemplate;
 var
   FS: TFileStream;
   Raw: TUtf8Bytes;
@@ -1707,19 +2010,203 @@ begin
     FS.Free;
   end;
   if Copy(Raw, 1, 3) = #$EF#$BB#$BF then Delete(Raw, 1, 3);     { UTF-8 BOM }
-  Result := TGlassTemplate.Create(Utf8ToCStr(Raw), ExtractFileName(AFileName));
+  if AName = '' then
+    Result := TGlassTemplate.Create(Utf8ToCStr(Raw), ExtractFileName(AFileName))
+  else
+    Result := TGlassTemplate.Create(Utf8ToCStr(Raw), AName);
 end;
 
-function TGlassTemplate.Render(AData: TGlassValue): TCString;
+function TGlassTemplate.Render(AData: TGlassValue; AEngine: TGlassEngine): TCString;
 var
   R: TGRun;
 begin
   R := TGRun.Create(AData);
   try
-    TGNodeList(FRoot).RenderAll(R);
+    R.FEngine := AEngine;
+    RenderTemplate(R, Self);
     Result := R.Output;
   finally
     R.Free;
+  end;
+end;
+
+const
+  MaxViewDepth = 32;
+
+{ Renders T into R: a plain template prints; one that extends a layout first collects
+  its sections (printing nothing), then renders the layout, whose yield lines pull them. }
+procedure RenderTemplate(R: TGRun; T: TGlassTemplate);
+var
+  Saved: string;
+  Parent: TGlassTemplate;
+begin
+  if R.FDepth >= MaxViewDepth then
+    raise EGlassError.CreateAt(T.FName, 0,
+      'Layouts and includes are nested too deep (does a view include itself?)');
+  Inc(R.FDepth);
+  Saved := R.FCurName;
+  R.FCurName := T.FName;
+  try
+    if T.FExtends <> '' then
+    begin
+      Inc(R.FCollecting);
+      try
+        TGNodeList(T.FRoot).RenderAll(R);
+      finally
+        Dec(R.FCollecting);
+      end;
+      Parent := R.LoadView(T.FExtends, T.FExtendsLine);
+      RenderTemplate(R, Parent);
+    end
+    else
+      TGNodeList(T.FRoot).RenderAll(R);
+  finally
+    R.FCurName := Saved;
+    Dec(R.FDepth);
+  end;
+end;
+
+{ ---- TGlassEngine ---- }
+
+type
+  TGCacheEntry = class
+  public
+    Template: TGlassTemplate;
+    FileAge: Integer;
+    destructor Destroy; override;
+  end;
+
+destructor TGCacheEntry.Destroy;
+begin
+  Template.Free;
+  inherited Destroy;
+end;
+
+constructor TGlassEngine.Create(const ARoot: string; const AExtension: string);
+begin
+  inherited Create;
+  FRoot := IncludeTrailingPathDelimiter(ExpandFileName(ARoot));
+  FExtension := AExtension;
+  FAutoReload := True;
+  FLock := TCriticalSection.Create;
+  FCache := TStringList.Create;
+  FOld := TObjectList.Create(True);
+end;
+
+destructor TGlassEngine.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to FCache.Count - 1 do FCache.Objects[I].Free;
+  FCache.Free;
+  FOld.Free;
+  FLock.Free;
+  inherited Destroy;
+end;
+
+{ view name -> file path. Names are dotted words (letters, digits, _ and -): no
+  slashes, no "..", so a name can never leave the root folder. '' when not valid. }
+function TGlassEngine.PathOf(const AName: TCString; out ARelative: string): string;
+var
+  I: Integer;
+  Seg: string;
+begin
+  Result := '';
+  ARelative := '';
+  if AName = '' then Exit;
+  Seg := '';
+  for I := 1 to Length(AName) + 1 do
+    if (I > Length(AName)) or (AName[I] = '.') then
+    begin
+      if Seg = '' then Exit;
+      if ARelative <> '' then ARelative := ARelative + '/';
+      ARelative := ARelative + Seg;
+      Seg := '';
+    end
+    else if IsIdChar(AName[I]) or (AName[I] = '-') then
+      Seg := Seg + AName[I]
+    else
+    begin
+      ARelative := '';
+      Exit;
+    end;
+  ARelative := ARelative + FExtension;
+  Result := FRoot + StringReplace(ARelative, '/', '\', [rfReplaceAll]);
+end;
+
+function TGlassEngine.Find(const AName: TCString): TGlassTemplate;
+var
+  Path, Rel: string;
+  I, Age: Integer;
+  Entry: TGCacheEntry;
+begin
+  Result := nil;
+  Path := PathOf(AName, Rel);
+  if Path = '' then Exit;
+  FLock.Enter;
+  try
+    I := FCache.IndexOf(AName);
+    if I >= 0 then
+    begin
+      Entry := TGCacheEntry(FCache.Objects[I]);
+      if not FAutoReload then
+      begin
+        Result := Entry.Template;
+        Exit;
+      end;
+      Age := FileAge(Path);
+      if Age = Entry.FileAge then
+      begin
+        Result := Entry.Template;
+        Exit;
+      end;
+      { changed (or gone): drop it from the cache but keep the object alive }
+      FOld.Add(Entry.Template);
+      Entry.Template := nil;
+      Entry.Free;
+      FCache.Delete(I);
+    end;
+    Age := FileAge(Path);
+    if Age < 0 then Exit;
+    Result := TGlassTemplate.FromFile(Path, Rel);      { EGlassError if it does not parse }
+    Entry := TGCacheEntry.Create;
+    Entry.Template := Result;
+    Entry.FileAge := Age;
+    FCache.AddObject(AName, Entry);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TGlassEngine.Template(const AName: TCString): TGlassTemplate;
+begin
+  Result := Find(AName);
+  if Result = nil then
+    raise EGlassError.CreateAt(AName, 0, 'View "' + AName + '" not found');
+end;
+
+function TGlassEngine.Render(const AName: TCString; AData: TGlassValue): TCString;
+begin
+  Result := Template(AName).Render(AData, Self);
+end;
+
+procedure TGlassEngine.Flush;
+var
+  I: Integer;
+  Entry: TGCacheEntry;
+begin
+  FLock.Enter;
+  try
+    for I := 0 to FCache.Count - 1 do
+    begin
+      Entry := TGCacheEntry(FCache.Objects[I]);
+      FOld.Add(Entry.Template);
+      Entry.Template := nil;
+      Entry.Free;
+    end;
+    FCache.Clear;
+  finally
+    FLock.Leave;
   end;
 end;
 

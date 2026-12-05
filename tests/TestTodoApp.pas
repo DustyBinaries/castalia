@@ -7,7 +7,8 @@ interface
 uses
   Windows, Classes, SysUtils, Contnrs, TestFramework,
   CastaliaStrings, CastaliaContainer, CastaliaHttp, CastaliaApp, CastaliaStatic,
-  CastaliaSession, CastaliaPassword, CastaliaAuth, TodoStore, TodoController, TodoAuth;
+  CastaliaSession, CastaliaPassword, CastaliaAuth, CastaliaGlassBead, TodoStore,
+  TodoController, TodoAuth, TodoPages;
 
 type
   TTestTodoStore = class(TTestCase)
@@ -66,6 +67,8 @@ type
     FStore: ITodoStore;
     FSessions: TSessionManager;
     FLogin: TTodoAuth;
+    FViews: TGlassEngine;
+    FPages: TTodoPages;
     FStatic: TCastaliaStaticFiles;
     FResponses: TObjectList;
     FJar: string;
@@ -90,6 +93,9 @@ type
     procedure IntendedPageIsRememberedThroughLogin;
     procedure LogoutEndsTheSession;
     procedure LoginIsThrottled;
+    procedure LoginPageUsesTheLayoutAndEscapesTheMessage;
+    procedure HomePageIsRenderedOnTheServerAndEscaped;
+    procedure HomePageCarriesTheTokenTheApiAccepts;
   end;
 
 implementation
@@ -544,10 +550,10 @@ begin
     ExtractFilePath(ParamStr(0)) + '..\..\examples\castalia-todo-app\public');
   try
     Static.Mount(FApp.Router, '');       { after the API routes, like the app }
-    R := Call('GET', '/');
+    R := Call('GET', '/app.js');
     try
       CheckEquals(200, R.Status);
-      CheckEquals('text/html; charset=utf-8', R.ContentType);
+      CheckEquals('application/javascript; charset=utf-8', R.ContentType);
       FS := TFileStream.Create(R.FilePath, fmOpenRead or fmShareDenyNone);
       try
         SetLength(Html, FS.Size);
@@ -555,7 +561,7 @@ begin
       finally
         FS.Free;
       end;
-      Check(Pos('<title>Castalia TODO</title>', Html) > 0);
+      Check(Pos('X-CSRF-Token', Html) > 0, 'the page script sends the CSRF token');
     finally
       R.Free;
     end;
@@ -604,11 +610,15 @@ begin
   FSessions := TSessionManager.Create(TMemorySessionStore.Create(60),
     'test-key-test-key-test-key-1234');
   Users := TMemoryUserProvider.Create;
-  FLogin := TTodoAuth.Create(Users);
+  FViews := TGlassEngine.Create(
+    ExtractFilePath(ParamStr(0)) + '..\..\examples\castalia-todo-app\views');
+  FLogin := TTodoAuth.Create(Users, FViews);
+  FPages := TTodoPages.Create(FLogin);
   Users.Add(LoginUser, '1', LoginPassword);
   FApp := TCastaliaApp.Create(0);
   FApp.Container.AddInstance(ITodoStore, FStore);
   FLogin.Install(FApp, FSessions);
+  FPages.Install(FApp);
   FApp.Router.Resource('/api/todos', TTodoController, 'todos', 'int:1..');
   FStatic := TCastaliaStaticFiles.Create(
     ExtractFilePath(ParamStr(0)) + '..\..\examples\castalia-todo-app\public');
@@ -619,7 +629,9 @@ procedure TTestTodoLogin.TearDown;
 begin
   FApp.Free;
   FStatic.Free;
+  FPages.Free;
   FLogin.Free;
+  FViews.Free;
   FSessions.Free;
   FResponses.Free;
   FStore := nil;
@@ -799,9 +811,9 @@ procedure TTestTodoLogin.IntendedPageIsRememberedThroughLogin;
 var
   R: TCastaliaResponse;
 begin
-  CheckEquals(303, Page('/index.html').Status);
+  CheckEquals(303, Page('/some/page').Status);
   R := SignIn(LoginUser, LoginPassword);
-  CheckEquals('/index.html', R.Header('Location'));
+  CheckEquals('/some/page', R.Header('Location'));
 end;
 
 procedure TTestTodoLogin.LogoutEndsTheSession;
@@ -828,6 +840,62 @@ begin
   R := SignIn(LoginUser, LoginPassword);       { right password, but the login is locked }
   CheckEquals(429, R.Status);
   CheckEquals(401, Send('GET', '/api/todos', '', '').Status);
+end;
+
+
+procedure TTestTodoLogin.LoginPageUsesTheLayoutAndEscapesTheMessage;
+var
+  R: TCastaliaResponse;
+begin
+  R := SignIn(LoginUser, '<script>x</script>');
+  CheckEquals(401, R.Status);
+  Check(Pos('<title>Castalia TODO - sign in</title>', R.Body) > 0, 'layout title section');
+  Check(Pos('<meta name="csrf-token" content="', R.Body) > 0, 'layout meta tag');
+  Check(Pos('<p class="err">Wrong user or password.</p>', R.Body) > 0, 'message');
+  Check(Pos('<script>x', R.Body) = 0, 'nothing typed is echoed raw');
+  R := Page('/login');
+  Check(Pos('class="err"', R.Body) = 0, 'no message on a fresh form');
+  CheckEquals('no-store', R.Header('Cache-Control'));
+end;
+
+procedure TTestTodoLogin.HomePageIsRenderedOnTheServerAndEscaped;
+var
+  R: TCastaliaResponse;
+  Item: TTodoItem;
+begin
+  SignIn(LoginUser, LoginPassword);
+  R := Page('/');
+  CheckEquals(200, R.Status);
+  CheckEquals('text/html; charset=utf-8', R.ContentType);
+  Check(Pos('<li', R.Body) = 0, 'empty list: no rows');
+  FStore.Add('buy <b>milk</b> & eggs');
+  FStore.Add('second');
+  FStore.Update(2, False, '', True, True, Item);
+  R := Page('/');
+  Check(Pos('<span>buy &lt;b&gt;milk&lt;/b&gt; &amp; eggs</span>', R.Body) > 0, 'title is escaped');
+  Check(Pos('<b>milk', R.Body) = 0);
+  Check(Pos('<li class="done">', R.Body) > 0, 'done row is marked');
+  Check(Pos('<input type="checkbox" checked>', R.Body) > 0);
+  Check(Pos('<script src="/app.js"></script>', R.Body) > 0, 'scripts section of the layout');
+end;
+
+procedure TTestTodoLogin.HomePageCarriesTheTokenTheApiAccepts;
+var
+  R: TCastaliaResponse;
+  P, E: Integer;
+  Token: string;
+begin
+  SignIn(LoginUser, LoginPassword);
+  R := Page('/');
+  P := Pos('<meta name="csrf-token" content="', R.Body);
+  Check(P > 0);
+  P := P + Length('<meta name="csrf-token" content="');
+  E := P;
+  while R.Body[E] <> '"' do Inc(E);
+  Token := Copy(R.Body, P, E - P);
+  CheckEquals(64, Length(Token));
+  CheckEquals(201, Api('POST', '/api/todos', '{"title":"from the page token"}', Token).Status);
+  CheckEquals(Token, ApiToken, 'same token through /api/csrf');
 end;
 
 

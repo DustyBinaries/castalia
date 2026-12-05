@@ -1,0 +1,5 @@
+@if(todo.done)<li class="done">@else<li>@endif
+  <input type="checkbox"@if(todo.done) checked@endif>
+  <span>{{ todo.title }}</span>
+  <button type="button">Delete</button>
+</li>

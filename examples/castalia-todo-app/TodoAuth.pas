@@ -1,6 +1,6 @@
 unit TodoAuth;
 
-{ Login for the todo app: the whole Phase 6 stack in one place.
+{ Login for the todo app: the whole Phase 6 stack in one place (the pages are Glass Bead views).
 
     sessions  cookie + file store                 (CastaliaSession)
     csrf      token for every non-GET request     (CastaliaCsrf)
@@ -17,17 +17,19 @@ interface
 
 uses
   SysUtils, CastaliaStrings, CastaliaHttp, CastaliaRouter, CastaliaApp,
-  CastaliaSession, CastaliaCsrf, CastaliaAuth;
+  CastaliaSession, CastaliaCsrf, CastaliaAuth, CastaliaGlassBead;
 
 type
   TTodoAuth = class
   private
     FCsrf: TCsrfProtection;
     FAuth: TCastaliaAuth;
+    FViews: TGlassEngine;
     procedure ShowForm(Req: TCastaliaRequest; Res: TCastaliaResponse;
       AStatus: Integer; const AMessage: TCString);
   public
-    constructor Create(AProvider: IUserProvider);
+    { AViews (not owned) finds the login page and the layout. }
+    constructor Create(AProvider: IUserProvider; AViews: TGlassEngine);
     destructor Destroy; override;
     { Sessions stays owned by the caller. Call before App.Start, after the log middleware. }
     procedure Install(App: TCastaliaApp; Sessions: TSessionManager);
@@ -35,34 +37,20 @@ type
     procedure LoginSubmit(Req: TCastaliaRequest; Res: TCastaliaResponse);
     procedure Logout(Req: TCastaliaRequest; Res: TCastaliaResponse);
     procedure CsrfToken(Req: TCastaliaRequest; Res: TCastaliaResponse);
+    (* Renders a view as the response. AData (not freed) gets "csrf" (the token, for a
+      meta tag) and "csrf_field" (a ready hidden input: print it with the raw output tag). *)
+    procedure RenderView(Req: TCastaliaRequest; Res: TCastaliaResponse;
+      AStatus: Integer; const AView: TCString; AData: TGlassValue);
     property Auth: TCastaliaAuth read FAuth;
     property Csrf: TCsrfProtection read FCsrf;
   end;
 
-function HtmlEscape(const S: TCString): TCString;
-
 implementation
 
-function HtmlEscape(const S: TCString): TCString;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 1 to Length(S) do
-    case S[I] of
-      '&': Result := Result + '&amp;';
-      '<': Result := Result + '&lt;';
-      '>': Result := Result + '&gt;';
-      '"': Result := Result + '&quot;';
-      '''': Result := Result + '&#39;';
-    else
-      Result := Result + S[I];
-    end;
-end;
-
-constructor TTodoAuth.Create(AProvider: IUserProvider);
+constructor TTodoAuth.Create(AProvider: IUserProvider; AViews: TGlassEngine);
 begin
   inherited Create;
+  FViews := AViews;
   FCsrf := TCsrfProtection.Create;
   FAuth := TCastaliaAuth.Create(AProvider);
   FAuth.LoginPath := '/login';
@@ -88,29 +76,29 @@ begin
   App.Router.Get('/api/csrf', CsrfToken);
 end;
 
+procedure TTodoAuth.RenderView(Req: TCastaliaRequest; Res: TCastaliaResponse;
+  AStatus: Integer; const AView: TCString; AData: TGlassValue);
+begin
+  AData.SetStr('csrf', FCsrf.Token(Req));
+  AData.SetStr('csrf_field', FCsrf.HiddenField(Req));
+  Res.Status := AStatus;
+  Res.ContentType := 'text/html; charset=utf-8';
+  Res.SetHeader('Cache-Control', 'no-store');       { pages carry a session token }
+  Res.Body := FViews.Render(AView, AData);
+end;
+
 procedure TTodoAuth.ShowForm(Req: TCastaliaRequest; Res: TCastaliaResponse;
   AStatus: Integer; const AMessage: TCString);
 var
-  Msg: TCString;
+  Data: TGlassValue;
 begin
-  Msg := '';
-  if AMessage <> '' then Msg := '<p class="err">' + HtmlEscape(AMessage) + '</p>';
-  Res.Status := AStatus;
-  Res.ContentType := 'text/html; charset=utf-8';
-  Res.SetHeader('Cache-Control', 'no-store');
-  Res.Body :=
-    '<!doctype html><meta charset="utf-8">' +
-    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-    '<title>Castalia TODO - sign in</title>' +
-    '<style>body{font:16px system-ui,sans-serif;max-width:20rem;margin:3rem auto;padding:0 1rem}' +
-    'label,input,button{display:block;width:100%;box-sizing:border-box}' +
-    'input{padding:.4rem;margin:.2rem 0 .8rem}.err{color:#b00020}</style>' +
-    '<h1>Sign in</h1>' + Msg +
-    '<form method="post" action="/login">' + FCsrf.HiddenField(Req) +
-    '<label for="u">User</label><input id="u" name="user" autocomplete="username" required autofocus>' +
-    '<label for="p">Password</label><input id="p" name="password" type="password" ' +
-    'autocomplete="current-password" required>' +
-    '<button>Sign in</button></form>';
+  Data := TGlassValue.Create(gkMap);
+  try
+    Data.SetStr('error', AMessage);
+    RenderView(Req, Res, AStatus, 'login', Data);
+  finally
+    Data.Free;
+  end;
 end;
 
 procedure TTodoAuth.LoginForm(Req: TCastaliaRequest; Res: TCastaliaResponse);

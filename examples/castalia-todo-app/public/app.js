@@ -1,38 +1,12 @@
-<!doctype html>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Castalia TODO</title>
-<style>
-  body { font: 16px system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; padding: 0 1rem; }
-  form, li { display: flex; gap: .5rem; align-items: center; }
-  input[type=text] { flex: 1; padding: .4rem; }
-  ul { list-style: none; padding: 0; }
-  li { padding: .3rem 0; border-bottom: 1px solid #ddd; }
-  li span { flex: 1; }
-  li.done span { text-decoration: line-through; opacity: .55; }
-  #err { color: #b00020; min-height: 1.2em; }
-</style>
-<h1>TODO <button id="logout" type="button" style="float:right;font-size:.8rem">Sign out</button></h1>
-<form id="add">
-  <input type="text" id="title" placeholder="What needs doing?" maxlength="200" required autofocus>
-  <button>Add</button>
-</form>
-<p id="err"></p>
-<ul id="list"></ul>
-<script>
+// the server puts the CSRF token in the page; every write must send it back
+const csrf = document.querySelector('meta[name=csrf-token]').content;
 const API = "/api/todos";
 const list = document.getElementById("list");
 const err = document.getElementById("err");
 
-let csrf = null;
-async function csrfToken() {
-  if (csrf === null) csrf = (await (await fetch("/api/csrf")).json()).token;
-  return csrf;
-}
-
 async function call(method, url, body) {
   const headers = { "Content-Type": "application/json" };
-  if (method !== "GET") headers["X-CSRF-Token"] = await csrfToken();   // the cookie alone is not enough
+  if (method !== "GET") headers["X-CSRF-Token"] = csrf;   // the cookie alone is not enough
   const res = await fetch(url, {
     method,
     headers,
@@ -85,4 +59,3 @@ document.getElementById("logout").onclick = async () => {
   location.href = "/login";
 };
 run(async () => {});
-</script>

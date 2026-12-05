@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{ csrf }}">
+<title>@yield('title', 'Castalia TODO')</title>
+<style>
+  body { font: 16px system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; padding: 0 1rem; }
+  form.row, li { display: flex; gap: .5rem; align-items: center; }
+  input[type=text] { flex: 1; padding: .4rem; }
+  ul { list-style: none; padding: 0; }
+  li { padding: .3rem 0; border-bottom: 1px solid #ddd; }
+  li span { flex: 1; }
+  li.done span { text-decoration: line-through; opacity: .55; }
+  form.stack label, form.stack input, form.stack button { display: block; width: 100%; box-sizing: border-box; }
+  form.stack input { padding: .4rem; margin: .2rem 0 .8rem; }
+  .err { color: #b00020; min-height: 1.2em; }
+  .small { float: right; font-size: .8rem; }
+</style>
+@yield('body')
+@yield('scripts')

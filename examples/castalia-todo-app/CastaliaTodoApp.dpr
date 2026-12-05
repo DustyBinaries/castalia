@@ -6,7 +6,8 @@ program CastaliaTodoApp;
     container   the todo store is a singleton service         (CastaliaContainer)
     router      Resource() maps published controller methods  (CastaliaRouter, CastaliaController)
     json        todos read from / written to a file           (CastaliaJson)
-    auth        login, CSRF tokens, the whole site guarded    (TodoAuth) }
+    auth        login, CSRF tokens, the whole site guarded    (TodoAuth)
+    views       pages are Glass Bead templates in views        (CastaliaGlassBead, TodoPages) }
 
 {$APPTYPE CONSOLE}
 
@@ -28,11 +29,13 @@ uses
   CastaliaPassword in '..\..\src\CastaliaPassword.pas',
   CastaliaCsrf in '..\..\src\CastaliaCsrf.pas',
   CastaliaAuth in '..\..\src\CastaliaAuth.pas',
+  CastaliaGlassBead in '..\..\src\CastaliaGlassBead.pas',
   CastaliaController in '..\..\src\CastaliaController.pas',
   CastaliaApp in '..\..\src\CastaliaApp.pas',
   TodoStore in 'TodoStore.pas',
   TodoController in 'TodoController.pas',
-  TodoAuth in 'TodoAuth.pas';
+  TodoAuth in 'TodoAuth.pas',
+  TodoPages in 'TodoPages.pas';
 
 type
   { Factory for the container: any object with a TServiceFactory method works. }
@@ -83,6 +86,9 @@ var
   Sessions: TSessionManager;
   VisitHandler: TVisitHandler;
   Login: TTodoAuth;
+  Pages: TTodoPages;
+  Views: TGlassEngine;
+  ViewsDir: string;
   Users: TMemoryUserProvider;
   UserName, UserPassword: string;
   AppKey, SessionDir: string;
@@ -97,6 +103,7 @@ begin
     FileName := Config.Get('todos.file', 'todos.json');   { CASTALIA_TODOS_FILE }
     StaticDir := Config.Get('static.dir', 'public');      { CASTALIA_STATIC_DIR }
     SessionDir := Config.Get('session.dir', 'sessions');  { CASTALIA_SESSION_DIR }
+    ViewsDir := Config.Get('views.dir', 'views');        { CASTALIA_VIEWS_DIR }
     AppKey := Config.Get('app.key', 'dev-only-key-change-me!!');   { CASTALIA_APP_KEY }
     UserName := Config.Get('auth.user', 'admin');         { CASTALIA_AUTH_USER }
     UserPassword := Config.Get('auth.password', '');      { CASTALIA_AUTH_PASSWORD }
@@ -110,7 +117,9 @@ begin
   Sessions := TSessionManager.Create(TFileSessionStore.Create(SessionDir, 7200), AppKey);
   VisitHandler := TVisitHandler.Create;
   Users := TMemoryUserProvider.Create;     { refcounted through IUserProvider: not freed by hand }
-  Login := TTodoAuth.Create(Users);
+  Views := TGlassEngine.Create(ViewsDir);    { parsed views are cached; a changed file is re-read }
+  Login := TTodoAuth.Create(Users, Views);
+  Pages := TTodoPages.Create(Login);
   try
     if AppKey = 'dev-only-key-change-me!!' then
       WriteLn('WARNING: using the built-in development app.key; set CASTALIA_APP_KEY');
@@ -129,6 +138,7 @@ begin
     WriteLn('Sign in as "', UserName, '" with password "', UserPassword, '"');
     { sessions, then CSRF, then the auth guard; plus /login, /logout and /api/csrf }
     Login.Install(App, Sessions);
+    Pages.Install(App);                 { GET / : the page, before the static files }
     App.Router.Get('/api/visits', VisitHandler.Visits);
     App.Router.Resource('/api/todos', TTodoController, 'todos', 'int:1..');
     { last: the first matching route wins, so the API keeps priority over files }
@@ -140,7 +150,9 @@ begin
     ReadLn;
     App.Stop;
   finally
+    Pages.Free;
     Login.Free;
+    Views.Free;
     VisitHandler.Free;
     Sessions.Free;
     Static.Free;

@@ -10,7 +10,7 @@ actually built.
 | [Router and middleware](router.md) | `CastaliaRouter` | verbs, `:param` paths, groups, the middleware pipeline |
 | [Cookies and sessions](sessions.md) | `CastaliaCookies`, `CastaliaSession`, `CastaliaCrypto` | signed cookies, memory/file session stores, flash messages, session middleware |
 | [Authentication and CSRF](auth.md) | `CastaliaPassword`, `CastaliaCsrf`, `CastaliaAuth` | PBKDF2 password hashes, login/logout, protected paths, login throttle, CSRF tokens |
-| [Glass Bead templates](glassbead.md) | `CastaliaGlassBead` | `{{ }}` output, `@if`/`@foreach`, filters, auto-escaping, data values, errors with line numbers (first slice) |
+| [Glass Bead templates](glassbead.md) | `CastaliaGlassBead` | `{{ }}` output, `@if`/`@foreach`, layouts (`@extends`/`@section`/`@yield`), `@include`, view engine, filters, auto-escaping, errors with line numbers |
 | [Validation](validation.md) | `CastaliaValidation` | rule strings (`required|email|max:100`), error messages, `Validate` in controllers |
 | [Controllers](controllers.md) | `CastaliaController`, `CastaliaBinder` | published-method actions, route parameter binding, allowlisted body binding |
 | [Static files](static.md) | `CastaliaStatic` | serving a folder: MIME types, ETag/304, path-traversal protection |
@@ -24,7 +24,7 @@ actually built.
 | Example | Shows |
 |---------|-------|
 | [`examples/castalia-users-api`](../examples/castalia-users-api/README.md) | REST resource controller, middleware (CORS, API key), in-memory data |
-| [`examples/castalia-todo-app`](../examples/castalia-todo-app/README.md) | a todo list stored in a JSON file, with a web page: config, service container, router, JSON |
+| [`examples/castalia-todo-app`](../examples/castalia-todo-app/README.md) | a todo list stored in a JSON file, with login, CSRF and Glass Bead pages (layout, include): config, container, router, sessions, JSON |
 
 ## Ground rules
 

@@ -131,6 +131,7 @@ begin
   CheckEquals('@unknown and @', R('@unknown and @'));
   CheckEquals('a@else.org', R('@if(true)a@else.org@endif'), 'looks like an address: text');
   CheckEquals('x@if(true)', R('x@if(true)'), 'an opening directive glued to a word is text');
+  CheckEquals('b', R('@if(false)a@else@if(true)b@endif@endif'), 'a directive may follow another directly');
 end;
 
 procedure TTestGlassBead.PathsReachMapsListsAndMissingIsEmpty;

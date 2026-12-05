@@ -1,0 +1,15 @@
+@extends('layouts.main')
+@section('body')
+<h1>TODO <button id="logout" type="button" class="small">Sign out</button></h1>
+<form class="row" id="add">
+  <input type="text" id="title" placeholder="What needs doing?" maxlength="200" required autofocus>
+  <button>Add</button>
+</form>
+<p id="err" class="err"></p>
+<ul id="list">
+@foreach(todos as todo)
+  @include('partials.todo')
+@endforeach
+</ul>
+@endsection
+@section('scripts')<script src="/app.js"></script>@endsection

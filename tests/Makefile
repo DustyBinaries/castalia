@@ -25,7 +25,7 @@ FRAMEWORK = $(SRC)\Castalia.inc $(SRC)\CastaliaHttp.pas $(SRC)\CastaliaJson.pas 
 
 all: $(BUILD)\CastaliaTests.exe
 
-$(BUILD)\CastaliaTests.exe: CastaliaTests.dpr TestGlassBead.pas $(SRC)\CastaliaGlassBead.pas TestCastaliaAuth.pas TestCastaliaSession.pas TestCastaliaValidation.pas TestCastaliaRouteFeatures.pas TestCastaliaController.pas TestCastaliaStatic.pas TestTodoApp.pas $(TODO)\TodoStore.pas $(TODO)\TodoController.pas $(TODO)\TodoAuth.pas TestCastaliaApp.pas TestCastaliaContainer.pas TestCastaliaConfig.pas TestCastaliaStrings.pas TestCastaliaJson.pas TestCastaliaRouter.pas TestCastaliaHttp.pas TestUsersApi.pas $(EXAMPLE)\UserController.pas $(EXAMPLE)\ApiKeyGuard.pas $(FRAMEWORK)
+$(BUILD)\CastaliaTests.exe: CastaliaTests.dpr TestGlassBead.pas TestGlassViews.pas $(SRC)\CastaliaGlassBead.pas TestCastaliaAuth.pas TestCastaliaSession.pas TestCastaliaValidation.pas TestCastaliaRouteFeatures.pas TestCastaliaController.pas TestCastaliaStatic.pas TestTodoApp.pas $(TODO)\TodoStore.pas $(TODO)\TodoController.pas $(TODO)\TodoAuth.pas $(TODO)\TodoPages.pas TestCastaliaApp.pas TestCastaliaContainer.pas TestCastaliaConfig.pas TestCastaliaStrings.pas TestCastaliaJson.pas TestCastaliaRouter.pas TestCastaliaHttp.pas TestUsersApi.pas $(EXAMPLE)\UserController.pas $(EXAMPLE)\ApiKeyGuard.pas $(FRAMEWORK)
 	@if not exist $(BUILD)\nul mkdir $(BUILD)
 	$(DCC) $(DCCFLAGS) CastaliaTests.dpr
 

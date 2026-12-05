@@ -23,10 +23,12 @@ uses
   TestCastaliaHttp in 'TestCastaliaHttp.pas',
   TestUsersApi in 'TestUsersApi.pas',
   TestGlassBead in 'TestGlassBead.pas',
+  TestGlassViews in 'TestGlassViews.pas',
   TestTodoApp in 'TestTodoApp.pas',
   TodoStore in '..\examples\castalia-todo-app\TodoStore.pas',
   TodoController in '..\examples\castalia-todo-app\TodoController.pas',
   TodoAuth in '..\examples\castalia-todo-app\TodoAuth.pas',
+  TodoPages in '..\examples\castalia-todo-app\TodoPages.pas',
   UserController in '..\examples\castalia-users-api\UserController.pas',
   ApiKeyGuard in '..\examples\castalia-users-api\ApiKeyGuard.pas';
 

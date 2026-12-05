@@ -47,10 +47,10 @@
 
 ## Phase 3: Glass Bead (templating)
 - [x] **Lexer, parser, AST, then an interpreter**, with no runtime Pascal compilation (`CastaliaGlassBead`, `docs/glassbead.md`)
-- [ ] Blade-like syntax: `{{ escaped }}`, `{!! raw !!}`, `@if/@else`, `@foreach`, `@extends/@section/@yield`, `@include`, comments (done: `{{ }}`, `{!! !!}`, `@if`/`@elseif`/`@else`, `@foreach`/`@empty`, comments; missing: `@extends`/`@section`/`@yield`, `@include`)
+- [x] Blade-like syntax: `{{ escaped }}`, `{!! raw !!}`, `@if/@else`, `@foreach`, `@extends/@section/@yield`, `@include`, comments
 - [x] Value model based on `Variant` (available in D7) plus object/property access through published RTTI
 - [x] Auto-escaping by default, with filters (`upper`, `lower`, `trim`, `length`, `default`; more such as `date` can be added)
-- [ ] Compiled-template cache on disk, invalidated by file time
+- [ ] Compiled-template cache on disk, invalidated by file time (in-memory parsed-view cache keyed on file time is done: `TGlassEngine`)
 - [ ] Custom directives registered by plugins
 - [x] Error messages with template file and line number
 - [ ] **Exit:** layouts, partials, and loops render correctly, with a benchmark baseline

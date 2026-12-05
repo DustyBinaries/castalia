@@ -3,8 +3,8 @@
 Castalia's template engine, **first slice**: parse a template once, render it many
 times. Nothing is compiled or evaluated as Pascal at run time. Done so far: lexer/parser,
 AST, interpreter, auto-escaping, filters, value model, errors with file and line.
-Not built yet: `@extends`/`@section`/`@yield`, `@include`, the on-disk compiled cache,
-plugin directives, more filters (see `ROADMAP.md`, phase 3).
+Layouts and includes are done (below). Not built yet: the on-disk compiled cache, plugin
+directives, more filters (see `ROADMAP.md`, phase 3).
 
 ```pascal
 var
@@ -42,6 +42,10 @@ only read.
 | `{{-- text --}}` | nothing |
 | `@if(expr)` `@elseif(expr)` `@else` `@endif` | conditional |
 | `@foreach(list as item)` ... `@empty` ... `@endforeach` | loop; `@empty` part is optional |
+| `@extends('layout')` | this view fills a layout (first thing in the file) |
+| `@section('name')` ... `@endsection`, or `@section('name', expr)` | a named block |
+| `@yield('name')`, `@yield('name', default)` | where a layout prints a block |
+| `@include('partials.row')` | another view, rendered here |
 | `@@` | a literal `@` |
 | `@{{` | a literal `{{` (the rest is not evaluated) |
 
@@ -50,7 +54,8 @@ break behind). An `@` that does not start a known directive stays text, so
 `user@example.com` is fine. Directly after a word character a directive is **not**
 recognised (`a@if(x)` is text, as in Blade), with one exception: a closing or branch word
 the open block is waiting for (`x@endif`, `L@else`) still counts, unless it is followed by
-`.` or `-` (`a@else.org` stays text).
+`.` or `-` (`a@else.org` stays text). A directive that starts exactly where
+the previous one ended also counts (`@endsection@section(...)`, `@else@if(...)`).
 
 ### Expressions
 
@@ -86,6 +91,37 @@ compares by truth.
 `loop`, and the outer one is back after the inner ends. The loop variable and `loop` do
 not exist outside the loop. Lists iterate their items, maps their values.
 
+## Layouts, sections and includes (`TGlassEngine`)
+
+Views live in a folder; `TGlassEngine.Create('views')` finds `layouts.main` at
+`viewsayoutsmain.html` (dots are folders; names are letters, digits, `_`, `-` only, so
+they cannot leave the folder). `Engine.Render('pages.home', Data)` renders a view; the
+same engine serves `@extends` and `@include`. A view rendered without an engine
+(`GlassRender`, `Template.Render(Data)`) raises `EGlassError` for them.
+
+    viewsayoutsmain.html     <title>@yield('title', 'My site')</title>
+                               <main>@yield('body')</main>
+    viewshome.html             @extends('layouts.main')
+                               @section('title', 'Home')
+                               @section('body')<p>Hello {{ name }}</p>@endsection
+
+- A view that `@extends` prints nothing of its own: only its `@section` blocks count (found
+  wherever they run, also inside an `@if`), and the layout prints them where it `@yield`s.
+  `@yield('name', default)` prints the default (escaped) when no section has that name.
+- Layouts chain: a page extends a layout that extends a base. The page's sections win over
+  the layout's.
+- `@section` in a view that does not extend anything prints its body, unless a child
+  replaced it: that is how a layout offers default content.
+- `@include('name')` renders the view in place and shares the current data, including
+  the loop variable. View names in directives must be quoted literals.
+- `@extends` must be at the top level, once. Layouts and includes nest at most 32 deep (a
+  view that includes itself raises `EGlassError`). A missing view raises with the line of
+  the directive; a parse error inside an included file names that file and line.
+- The engine caches parsed views and, with `AutoReload` (default), parses a file again when
+  its time changes (2-second resolution on this file system API). `Flush` empties the cache.
+  Thread-safe; replaced templates stay in memory until the engine is freed, so set
+  `AutoReload := False` in production.
+
 ## Data (`TGlassValue`)
 
 A tree you build for each render. Maps and lists **own** what you put in them.
@@ -120,4 +156,4 @@ Escaping works on the UTF-8 bytes, so accented text and symbols pass through unt
 
 ## Tests
 
-`tests/TestGlassBead.pas`.
+`tests/TestGlassBead.pas` (language), `tests/TestGlassViews.pas` (engine, layouts, includes).
