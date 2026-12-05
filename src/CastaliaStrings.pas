@@ -56,6 +56,11 @@ function FileNameToCStr(const S: string): TCString;
 // characters A-Z a-z 0-9 - . _ ~ becomes %XX (uppercase hex). Spaces become %20.
 function UrlEncode(const S: TCString): TCString;
 
+// Reverses UrlEncode: %XX becomes that byte, the bytes are read as UTF-8. Lenient:
+// a '%' not followed by two hex digits stays as it is, and '+' is NOT turned into a
+// space (that is a form-encoding rule, not a URL-component one).
+function UrlDecode(const S: TCString): TCString;
+
 // Text for an "array of const" element (strings, integers, Int64, Boolean, chars).
 // Returns False for types that have no sensible text (objects, floats, ...).
 // String elements are taken to be TCStrings.
@@ -107,6 +112,44 @@ begin
     else
       Result := Result + '%' + IntToHex(B, 2);
   end;
+end;
+
+function HexDigitValue(C: Char): Integer;
+begin
+  case C of
+    '0'..'9': Result := Ord(C) - Ord('0');
+    'a'..'f': Result := Ord(C) - Ord('a') + 10;
+    'A'..'F': Result := Ord(C) - Ord('A') + 10;
+  else
+    Result := -1;
+  end;
+end;
+
+function UrlDecode(const S: TCString): TCString;
+var
+  Bytes, Decoded: TUtf8Bytes;
+  I, Hi, Lo: Integer;
+begin
+  Bytes := CStrToUtf8(S);
+  Decoded := '';
+  I := 1;
+  while I <= Length(Bytes) do
+  begin
+    if (Bytes[I] = '%') and (I + 2 <= Length(Bytes)) then
+    begin
+      Hi := HexDigitValue(Char(Bytes[I + 1]));
+      Lo := HexDigitValue(Char(Bytes[I + 2]));
+      if (Hi >= 0) and (Lo >= 0) then
+      begin
+        Decoded := Decoded + AnsiChar(Chr(Hi * 16 + Lo));
+        Inc(I, 3);
+        Continue;
+      end;
+    end;
+    Decoded := Decoded + AnsiChar(Bytes[I]);
+    Inc(I);
+  end;
+  Result := Utf8ToCStr(Decoded);
 end;
 
 function VarRecToCStr(const V: TVarRec; out AText: TCString): Boolean;

@@ -10,8 +10,12 @@ uses
   CastaliaStrings, CastaliaContainer, CastaliaHttp, CastaliaRouter;
 
 type
+  { Runs after the handler, with the final response, before it is sent. }
+  TCastaliaFinishProc = procedure(Req: TCastaliaRequest; Res: TCastaliaResponse) of object;
+
   TCastaliaApp = class
   private
+    FFinishers: array of TCastaliaFinishProc;
     FServer: TIdHTTPServer;
     FRouter: TCastaliaRouter;
     FContainer: TCastaliaContainer;
@@ -24,6 +28,12 @@ type
     destructor Destroy; override;
     procedure Start;
     procedure Stop;
+    { Registers a procedure to run after every request (the counterpart of
+      Router.Use, which runs before): saving a session and writing its cookie, for
+      example. Finishers run in REVERSE registration order, so the middleware added
+      first is finished last. They also run after an error response. If one raises,
+      the response becomes a 500. Register at startup, before Start. }
+    procedure AddFinisher(AFinisher: TCastaliaFinishProc);
     { Routes one request with its own service scope. Called by the Indy handler;
       public so it can be exercised without a live server. Never raises. }
     procedure Handle(Req: TCastaliaRequest; Res: TCastaliaResponse);
@@ -78,6 +88,12 @@ begin
     FServer.Active := False;
 end;
 
+procedure TCastaliaApp.AddFinisher(AFinisher: TCastaliaFinishProc);
+begin
+  SetLength(FFinishers, Length(FFinishers) + 1);
+  FFinishers[High(FFinishers)] := AFinisher;
+end;
+
 procedure TCastaliaApp.Log(const ALine: TCString);
 begin
   FLogLock.Enter;
@@ -108,6 +124,7 @@ end;
 procedure TCastaliaApp.Handle(Req: TCastaliaRequest; Res: TCastaliaResponse);
 var
   Scope: TCastaliaScope;
+  I: Integer;
 begin
   { one service scope per request; released (with its scoped services) on exit }
   Scope := TCastaliaScope.Create(FContainer);
@@ -124,6 +141,16 @@ begin
         Res.Error(500, 'Internal server error');
       end;
     end;
+    for I := High(FFinishers) downto 0 do
+      try
+        FFinishers[I](Req, Res);
+      except
+        on E: Exception do
+        begin
+          Log('ERROR in finisher ' + E.ClassName + ': ' + E.Message);
+          Res.Error(500, 'Internal server error');
+        end;
+      end;
   finally
     Req.Scope := nil;
     Scope.Free;

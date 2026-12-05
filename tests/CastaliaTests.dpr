@@ -9,6 +9,7 @@ uses
   TestFramework,
   TextTestRunner,
   TestCastaliaStrings in 'TestCastaliaStrings.pas',
+  TestCastaliaSession in 'TestCastaliaSession.pas',
   TestCastaliaValidation in 'TestCastaliaValidation.pas',
   TestCastaliaController in 'TestCastaliaController.pas',
   TestCastaliaRouteFeatures in 'TestCastaliaRouteFeatures.pas',

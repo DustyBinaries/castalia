@@ -14,6 +14,8 @@ objects.
 | `Header(Name)` | request header value, `''` if absent |
 | `Query(Name, Default)` | a parameter as parsed by Indy; `Default` when absent **or empty** |
 | `Route(Name)` / `RouteParams` | captured `:param` values from the matched route |
+| `Cookie(Name, Default)`, `SignedCookie(Name, Key, Value)` | cookies sent by the client, see [Cookies and sessions](sessions.md) |
+| `Session` | the request's session object (owned by the request), see [Cookies and sessions](sessions.md) |
 | `Scope` | per-request service scope, see [Service container](container.md) |
 
 | `RouteName` | name of the matched route, `''` if unnamed |
@@ -45,7 +47,10 @@ Defaults: status 200, content type `application/json; charset=utf-8`, empty body
 | `NoContent` | status 204, empty body |
 | `SendFile(FileName, ContentType)` | streams a file from disk as the body (status 200). See below |
 | `Header(Name)` | reads back a header set with `SetHeader` (`''` if absent) |
-| `SetHeader(Name, Value)` | sets a response header; setting the same name again replaces it |
+| `SetHeader(Name, Value)` | sets a response header; setting the same name again replaces it (CR/LF in name or value raises) |
+| `AddHeader(Name, Value)` | appends a header, keeping earlier ones of that name |
+| `HeaderAll(Name, List)` | every value of that header |
+| `SetCookie`, `SetSignedCookie`, `DeleteCookie` | see [Cookies and sessions](sessions.md) |
 | `Status`, `Body`, `ContentType` | read/write properties for anything else |
 
 ```pascal

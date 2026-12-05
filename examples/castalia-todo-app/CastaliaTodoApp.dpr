@@ -21,6 +21,9 @@ uses
   CastaliaStatic in '..\..\src\CastaliaStatic.pas',
   CastaliaBinder in '..\..\src\CastaliaBinder.pas',
   CastaliaValidation in '..\..\src\CastaliaValidation.pas',
+  CastaliaCrypto in '..\..\src\CastaliaCrypto.pas',
+  CastaliaCookies in '..\..\src\CastaliaCookies.pas',
+  CastaliaSession in '..\..\src\CastaliaSession.pas',
   CastaliaController in '..\..\src\CastaliaController.pas',
   CastaliaApp in '..\..\src\CastaliaApp.pas',
   TodoStore in 'TodoStore.pas',
@@ -36,6 +39,13 @@ type
     function MakeStore(AResolver: TCastaliaResolver): IInterface;
   end;
 
+  { Shows sessions: counts this browser's visits, and flashes a welcome message
+    to its next request. }
+  TVisitHandler = class
+  public
+    procedure Visits(Req: TCastaliaRequest; Res: TCastaliaResponse);
+  end;
+
 constructor TTodoServices.Create(const AFileName: string);
 begin
   inherited Create;
@@ -47,11 +57,27 @@ begin
   Result := TJsonFileTodoStore.Create(FFileName);
 end;
 
+procedure TVisitHandler.Visits(Req: TCastaliaRequest; Res: TCastaliaResponse);
+var
+  S: TCastaliaSession;
+  N: Integer;
+begin
+  S := SessionOf(Req);
+  N := StrToIntDef(S.Get('visits', '0'), 0) + 1;
+  S.Put('visits', IntToStr(N));
+  if N = 1 then S.Flash('notice', 'first visit: welcome!');
+  Res.Json(200, '{"visits":' + IntToStr(N) + ',"notice":' +
+    JsonStr(S.GetFlash('notice', '')) + '}');
+end;
+
 var
   Config: TCastaliaConfig;
   App: TCastaliaApp;
   Services: TTodoServices;
   Static: TCastaliaStaticFiles;
+  Sessions: TSessionManager;
+  VisitHandler: TVisitHandler;
+  AppKey, SessionDir: string;
   Store: ITodoStore;
   Port: Integer;
   FileName, StaticDir: string;
@@ -62,6 +88,8 @@ begin
     Port := Config.GetInt('port', 8081);             { CASTALIA_PORT }
     FileName := Config.Get('todos.file', 'todos.json');   { CASTALIA_TODOS_FILE }
     StaticDir := Config.Get('static.dir', 'public');      { CASTALIA_STATIC_DIR }
+    SessionDir := Config.Get('session.dir', 'sessions');  { CASTALIA_SESSION_DIR }
+    AppKey := Config.Get('app.key', 'dev-only-key-change-me!!');   { CASTALIA_APP_KEY }
   finally
     Config.Free;
   end;
@@ -69,13 +97,20 @@ begin
   App := TCastaliaApp.Create(Port);
   Services := TTodoServices.Create(FileName);
   Static := TCastaliaStaticFiles.Create(StaticDir);   { raises if the folder is missing }
+  Sessions := TSessionManager.Create(TFileSessionStore.Create(SessionDir, 7200), AppKey);
+  VisitHandler := TVisitHandler.Create;
   try
+    if AppKey = 'dev-only-key-change-me!!' then
+      WriteLn('WARNING: using the built-in development app.key; set CASTALIA_APP_KEY');
     App.Container.AddSingleton(ITodoStore, Services.MakeStore);
     { resolve once now: a corrupt todo file stops startup with a clear message
       instead of failing the first request }
     App.Container.Require(ITodoStore, Store);
     Store := nil;
     App.Router.Use(App.LogMiddleware);
+    App.Router.Use(Sessions.Middleware);        { sessions load lazily: only routes that use them pay }
+    App.AddFinisher(Sessions.Finish);
+    App.Router.Get('/api/visits', VisitHandler.Visits);
     App.Router.Resource('/api/todos', TTodoController, 'todos', 'int:1..');
     { last: the first matching route wins, so the API keeps priority over files }
     Static.Mount(App.Router, '');
@@ -86,6 +121,8 @@ begin
     ReadLn;
     App.Stop;
   finally
+    VisitHandler.Free;
+    Sessions.Free;
     Static.Free;
     Services.Free;
     App.Free;

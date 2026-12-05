@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, IdCustomHTTPServer, CastaliaStrings,
-  CastaliaContainer;
+  CastaliaContainer, CastaliaCookies;
 
 type
   { Raise from anywhere in a handler to produce a JSON error response. }
@@ -29,6 +29,11 @@ type
       virtual; abstract;
   end;
 
+  { Base of the per-request session object (see CastaliaSession). It lives here so
+    the request can own it without CastaliaHttp depending on the session unit. }
+  TCastaliaSessionBase = class
+  end;
+
   TCastaliaRequest = class
   private
     FInfo: TIdHTTPRequestInfo;
@@ -42,9 +47,12 @@ type
     FScope: TCastaliaScope;
     FUrls: TCastaliaUrlGenerator;
     FRouteName: TCString;
+    FCookies: TStringList;
+    FSession: TCastaliaSessionBase;
     function GetMethod: TCString;
     function GetPath: TCString;
     function GetBody: TCString;
+    procedure SetSession(AValue: TCastaliaSessionBase);
   public
     constructor Create(AInfo: TIdHTTPRequestInfo); overload;
     { Builds a request without Indy (for tests). AHeaders/AQuery are Name=Value lines. }
@@ -54,6 +62,14 @@ type
     function Header(const AName: TCString): TCString;
     function Query(const AName: TCString; const ADefault: TCString = ''): TCString;
     function Route(const AName: TCString): TCString;
+    { A cookie sent by the client (percent-decoded), ADefault if absent. }
+    function Cookie(const AName: TCString; const ADefault: TCString = ''): TCString;
+    { A cookie written by SetSignedCookie with the same key. False when absent,
+      altered, or signed with another key; AValue is then ''. }
+    function SignedCookie(const AName, AKey: TCString; out AValue: TCString): Boolean;
+    { The session of this request, nil unless the session middleware ran. The
+      request owns it and frees it. }
+    property Session: TCastaliaSessionBase read FSession write SetSession;
     property Method: TCString read GetMethod;
     property Path: TCString read GetPath;
     property Body: TCString read GetBody;
@@ -79,9 +95,21 @@ type
   public
     constructor Create;
     destructor Destroy; override;
+    { Replaces every header of that name. Raises on a CR or LF in the name or value
+      (header injection). }
     procedure SetHeader(const AName, AValue: TCString);
-    { Response header set earlier with SetHeader; '' if absent. }
+    { Appends a header, keeping earlier ones of the same name (Set-Cookie needs it). }
+    procedure AddHeader(const AName, AValue: TCString);
+    { First response header of that name ('' if absent). }
     function Header(const AName: TCString): TCString;
+    { Every value of that header, in the order added; AInto is cleared first. }
+    procedure HeaderAll(const AName: TCString; AInto: TStrings);
+    { Cookies: see CastaliaCookies for what is validated and the safe defaults. }
+    procedure SetCookie(const AName, AValue: TCString; const AOptions: TCookieOptions);
+    procedure SetSignedCookie(const AName, AValue, AKey: TCString;
+      const AOptions: TCookieOptions);
+    { Tells the browser to drop the cookie; AOptions must match how it was set. }
+    procedure DeleteCookie(const AName: TCString; const AOptions: TCookieOptions);
     { Streams a file as the body (binary-safe, not loaded into memory). Sets
       status 200 and the content type. If the file cannot be opened when the
       response is written, the client gets a 404 JSON error instead. }
@@ -136,6 +164,8 @@ end;
 
 destructor TCastaliaRequest.Destroy;
 begin
+  FSession.Free;
+  FCookies.Free;
   FHeaders.Free;
   FQuery.Free;
   FRouteParams.Free;
@@ -203,6 +233,34 @@ begin
   Result := FUrls.UrlFor(AName, AParams);
 end;
 
+procedure TCastaliaRequest.SetSession(AValue: TCastaliaSessionBase);
+begin
+  if AValue = FSession then Exit;
+  FSession.Free;
+  FSession := AValue;
+end;
+
+function TCastaliaRequest.Cookie(const AName, ADefault: TCString): TCString;
+begin
+  if FCookies = nil then
+  begin
+    FCookies := TStringList.Create;
+    ParseCookieHeader(Header('Cookie'), FCookies);
+  end;
+  if FCookies.IndexOfName(AName) >= 0 then
+    Result := FCookies.Values[AName]
+  else
+    Result := ADefault;
+end;
+
+function TCastaliaRequest.SignedCookie(const AName, AKey: TCString;
+  out AValue: TCString): Boolean;
+begin
+  AValue := '';
+  Result := (Cookie(AName, #1) <> #1) and
+    VerifyCookieValue(AName, Cookie(AName), AKey, AValue);
+end;
+
 function TCastaliaRequest.Route(const AName: TCString): TCString;
 begin
   Result := FRouteParams.Values[AName];
@@ -224,14 +282,69 @@ begin
   inherited Destroy;
 end;
 
-procedure TCastaliaResponse.SetHeader(const AName, AValue: TCString);
+procedure CheckHeaderText(const AName, AValue: TCString);
 begin
-  FHeaders.Values[AName] := AValue;
+  if (AName = '') or (Pos('=', AName) > 0) or (Pos(#13, AName) > 0) or
+     (Pos(#10, AName) > 0) or (Pos(#13, AValue) > 0) or (Pos(#10, AValue) > 0) then
+    raise Exception.Create('Illegal response header "' + AName + '" (empty name, ''='', CR or LF)');
+end;
+
+procedure TCastaliaResponse.SetHeader(const AName, AValue: TCString);
+var
+  I: Integer;
+begin
+  CheckHeaderText(AName, AValue);
+  for I := FHeaders.Count - 1 downto 0 do
+    if SameText(FHeaders.Names[I], AName) then FHeaders.Delete(I);
+  FHeaders.Add(AName + '=' + AValue);
+end;
+
+procedure TCastaliaResponse.AddHeader(const AName, AValue: TCString);
+begin
+  CheckHeaderText(AName, AValue);
+  FHeaders.Add(AName + '=' + AValue);
 end;
 
 function TCastaliaResponse.Header(const AName: TCString): TCString;
+var
+  I: Integer;
 begin
-  Result := FHeaders.Values[AName];
+  Result := '';
+  for I := 0 to FHeaders.Count - 1 do
+    if SameText(FHeaders.Names[I], AName) then
+    begin
+      Result := Copy(FHeaders[I], Pos('=', FHeaders[I]) + 1, MaxInt);
+      Exit;
+    end;
+end;
+
+procedure TCastaliaResponse.HeaderAll(const AName: TCString; AInto: TStrings);
+var
+  I: Integer;
+begin
+  AInto.Clear;
+  for I := 0 to FHeaders.Count - 1 do
+    if SameText(FHeaders.Names[I], AName) then
+      AInto.Add(Copy(FHeaders[I], Pos('=', FHeaders[I]) + 1, MaxInt));
+end;
+
+procedure TCastaliaResponse.SetCookie(const AName, AValue: TCString;
+  const AOptions: TCookieOptions);
+begin
+  AddHeader('Set-Cookie', BuildSetCookie(AName, AValue, AOptions));
+end;
+
+procedure TCastaliaResponse.SetSignedCookie(const AName, AValue, AKey: TCString;
+  const AOptions: TCookieOptions);
+begin
+  AddHeader('Set-Cookie',
+    BuildSetCookie(AName, SignCookieValue(AName, AValue, AKey), AOptions));
+end;
+
+procedure TCastaliaResponse.DeleteCookie(const AName: TCString;
+  const AOptions: TCookieOptions);
+begin
+  AddHeader('Set-Cookie', BuildDeleteCookie(AName, AOptions));
 end;
 
 procedure TCastaliaResponse.SendFile(const AFileName: string;
@@ -273,7 +386,8 @@ begin
   AInfo.ResponseNo := FStatus;
   AInfo.ContentType := FContentType;
   for I := 0 to FHeaders.Count - 1 do
-    AInfo.CustomHeaders.AddValue(FHeaders.Names[I], FHeaders.Values[FHeaders.Names[I]]);
+    AInfo.CustomHeaders.AddValue(FHeaders.Names[I],
+      Copy(FHeaders[I], Pos('=', FHeaders[I]) + 1, MaxInt));
   if (FFilePath <> '') and (FStatus = 200) then
   begin
     try

@@ -43,7 +43,7 @@ interface
 
 uses
   Classes, SysUtils, TypInfo, CastaliaStrings, CastaliaJson, CastaliaHttp,
-  CastaliaContainer, CastaliaBinder, CastaliaValidation;
+  CastaliaContainer, CastaliaBinder, CastaliaValidation, CastaliaSession;
 
 type
   EControllerError = class(Exception);
@@ -69,6 +69,11 @@ type
     function Input: TStrings;
     function Query(const AName: TCString; const ADefault: TCString = ''): TCString;
     function Header(const AName: TCString): TCString;
+    { A cookie sent by the client, ADefault if absent. }
+    function Cookie(const AName: TCString; const ADefault: TCString = ''): TCString;
+    { This request's session. Raises if the session middleware is not installed
+      (see CastaliaSession); the session is only loaded when first used. }
+    function Session: TCastaliaSession;
     { Route parameter text, '' if the route has no such parameter. }
     function Param(const AName: TCString): TCString;
 
@@ -203,6 +208,19 @@ end;
 function TCastaliaController.Header(const AName: TCString): TCString;
 begin
   Result := FRequest.Header(AName);
+end;
+
+function TCastaliaController.Cookie(const AName, ADefault: TCString): TCString;
+begin
+  Result := FRequest.Cookie(AName, ADefault);
+end;
+
+function TCastaliaController.Session: TCastaliaSession;
+begin
+  Result := SessionOf(FRequest);
+  if Result = nil then
+    raise ESessionError.Create('Sessions are not enabled: add Router.Use(Sessions.Middleware) ' +
+      'and App.AddFinisher(Sessions.Finish)');
 end;
 
 function TCastaliaController.Param(const AName: TCString): TCString;

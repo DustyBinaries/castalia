@@ -73,7 +73,7 @@
 - [ ] **Exit:** CRUD plus migrations on Firebird and one other database
 
 ## Phase 6: Application services
-- [ ] Sessions (memory/file/DB stores), cookies with signing
+- [x] Sessions (memory/file stores done, DB store arrives with the data layer), cookies with signing; see `docs/sessions.md`
 - [x] Validation (rule strings like `required|email|min:3`, error bags; see `docs/validation.md`)
 - [ ] Authentication and CSRF protection
 - [ ] Cache interface, events/listeners, mail (`TIdSMTP`), scheduler, simple job queue

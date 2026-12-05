@@ -24,8 +24,12 @@ current directory.
 | port | `port=8081` | `CASTALIA_PORT` | `8081` |
 | static folder | `[static]` `dir=public` | `CASTALIA_STATIC_DIR` | `public` |
 | todo file | `[todos]` `file=todos.json` | `CASTALIA_TODOS_FILE` | `todos.json` |
+| session folder | `[session]` `dir=sessions` | `CASTALIA_SESSION_DIR` | `sessions` |
+| session signing key | `[app]` `key=...` | `CASTALIA_APP_KEY` | built-in dev key (warns) |
 
 ## API
+
+`GET /api/visits` is a small sessions demo (`curl -c jar -b jar http://localhost:8081/api/visits`): it counts this browser's visits and flashes a welcome message to its next request.
 
 | Method and path | Body | Result |
 |-----------------|------|--------|
