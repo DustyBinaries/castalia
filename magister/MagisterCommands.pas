@@ -25,6 +25,11 @@ function CmdMakeController(AArgs, AOut: TStrings): Integer;
   matches TMiddlewareProc, ready for Router.Use(Obj.Handle). }
 function CmdMakeMiddleware(AArgs, AOut: TStrings): Integer;
 
+{ make:model <Name> [--fields=name:string,age:int,...] [--dir=<folder>] [--force]
+  Writes <folder>\<Name>Model.pas: class T<Name> (a TPersistent) with published
+  properties. No --fields gives one Id: Integer. }
+function CmdMakeModel(AArgs, AOut: TStrings): Integer;
+
 { route:list [<app.exe>]
   Runs the app with -castalia-routes (see CastaliaRouteList) in the current
   directory and shows its route table. Without an argument it uses the only .exe in
@@ -41,6 +46,12 @@ function ExtractRouteTable(AOutput, ATable: TStrings): Boolean;
 
 implementation
 
+type
+  TUnitKind = (ukController, ukMiddleware, ukModel);
+
+const
+  CRLF = #13#10;
+
 procedure Usage(AOut: TStrings);
 begin
   AOut.Add('Magister ' + MagisterVersion + ' - the Castalia command line');
@@ -54,6 +65,7 @@ begin
   AOut.Add('      --dir=<folder>   where to write it (default: current directory)');
   AOut.Add('      --force          overwrite an existing file');
   AOut.Add('  make:middleware <Name> [options]  generate a middleware unit (--dir, --force)');
+  AOut.Add('  make:model <Name> [options]       generate a model unit (--fields=name:string,age:int, --dir, --force)');
   AOut.Add('  help                            this text');
 end;
 
@@ -91,16 +103,23 @@ begin
   end;
 end;
 
-{ Shared by make:controller and make:middleware. }
-function MakeUnit(const ACmd: string; AMiddleware: Boolean; AArgs, AOut: TStrings): Integer;
+{ Shared by make:controller, make:middleware and make:model. }
+function MakeUnit(const ACmd: string; AKind: TUnitKind; AArgs, AOut: TStrings): Integer;
 var
   I: Integer;
-  Name, Flag, Value, Dir, Base, FileName, Kind, UnitName, Source, Hint: string;
+  Name, Flag, Value, Dir, Base, FileName, Kind, UnitName, Source, Hint, FieldSpec: string;
+  Fields: TStringList;
   Resource, Force: Boolean;
   Lines: TStringList;
 begin
   Result := 2;
-  if AMiddleware then Kind := 'middleware' else Kind := 'controller';
+  case AKind of
+    ukMiddleware: Kind := 'middleware';
+    ukModel: Kind := 'model';
+  else
+    Kind := 'controller';
+  end;
+  FieldSpec := '';
   Name := '';
   Dir := '';
   Resource := False;
@@ -108,7 +127,8 @@ begin
   for I := 0 to AArgs.Count - 1 do
     if SplitFlag(AArgs[I], Flag, Value) then
     begin
-      if ((Flag = '--resource') or (Flag = '-r')) and not AMiddleware then Resource := True
+      if ((Flag = '--resource') or (Flag = '-r')) and (AKind = ukController) then Resource := True
+      else if (Flag = '--fields') and (Value <> '') and (AKind = ukModel) then FieldSpec := Value
       else if Flag = '--force' then Force := True
       else if (Flag = '--dir') and (Value <> '') then Dir := Value
       else
@@ -131,8 +151,22 @@ begin
 
   Result := 1;
   try
-    if AMiddleware then Base := MiddlewareBaseName(Name)
-    else Base := ControllerBaseName(Name);
+    case AKind of
+      ukMiddleware: Base := MiddlewareBaseName(Name);
+      ukModel: Base := ModelBaseName(Name);
+    else
+      Base := ControllerBaseName(Name);
+    end;
+    if AKind = ukModel then
+    begin
+      Fields := TStringList.Create;
+      try
+        ParseModelFields(FieldSpec, Fields);
+        Source := ModelSource(Base, Fields);
+      finally
+        Fields.Free;
+      end;
+    end;
   except
     on E: EMagisterError do
     begin
@@ -140,17 +174,26 @@ begin
       Exit;
     end;
   end;
-  if AMiddleware then
-  begin
-    UnitName := MiddlewareUnitName(Base);
-    Source := MiddlewareSource(Base);
-    Hint := MiddlewareRegistration(Base);
-  end
+  case AKind of
+    ukMiddleware:
+      begin
+        UnitName := MiddlewareUnitName(Base);
+        Source := MiddlewareSource(Base);
+        Hint := 'Add ' + UnitName + ' to the program''s uses clause and register it:' + CRLF +
+          MiddlewareRegistration(Base);
+      end;
+    ukModel:
+      begin
+        UnitName := ModelUnitName(Base);
+        Hint := 'Add ' + UnitName + ' to the uses clause where you need ' +
+          ModelClassName(Base) + '. In a controller, fill it from the request with' + CRLF +
+          '  Bind(Model, ''field,names'')';
+      end;
   else
-  begin
     UnitName := ControllerUnitName(Base);
     Source := ControllerSource(Base, Resource);
-    Hint := ControllerRegistration(Base, Resource);
+    Hint := 'Add ' + UnitName + ' to the program''s uses clause and register it:' + CRLF +
+      ControllerRegistration(Base, Resource);
   end;
   if Dir = '' then Dir := GetCurrentDir;
   FileName := IncludeTrailingPathDelimiter(ExpandFileName(Dir)) + UnitName + '.pas';
@@ -176,11 +219,12 @@ begin
 
   AOut.Add('Created ' + FileName);
   AOut.Add('');
-  AOut.Add('Add ' + UnitName + ' to the program''s uses clause and register it:');
   Lines := TStringList.Create;
   try
     Lines.Text := Hint;
-    for I := 0 to Lines.Count - 1 do AOut.Add('  ' + Lines[I]);
+    for I := 0 to Lines.Count - 1 do
+      if (I = 0) or (Pos('  ', Lines[I]) = 1) then AOut.Add(Lines[I])
+      else AOut.Add('  ' + Lines[I]);
   finally
     Lines.Free;
   end;
@@ -189,12 +233,17 @@ end;
 
 function CmdMakeController(AArgs, AOut: TStrings): Integer;
 begin
-  Result := MakeUnit('make:controller', False, AArgs, AOut);
+  Result := MakeUnit('make:controller', ukController, AArgs, AOut);
 end;
 
 function CmdMakeMiddleware(AArgs, AOut: TStrings): Integer;
 begin
-  Result := MakeUnit('make:middleware', True, AArgs, AOut);
+  Result := MakeUnit('make:middleware', ukMiddleware, AArgs, AOut);
+end;
+
+function CmdMakeModel(AArgs, AOut: TStrings): Integer;
+begin
+  Result := MakeUnit('make:model', ukModel, AArgs, AOut);
 end;
 
 function RunCaptured(const ACmdLine: string; AOutput: TStrings): Cardinal;
@@ -378,6 +427,7 @@ begin
     while Rest.Count < AArgs.Count - 1 do Rest.Add(AArgs[Rest.Count + 1]);
     if Cmd = 'make:controller' then Result := CmdMakeController(Rest, AOut)
     else if Cmd = 'make:middleware' then Result := CmdMakeMiddleware(Rest, AOut)
+    else if Cmd = 'make:model' then Result := CmdMakeModel(Rest, AOut)
     else if Cmd = 'route:list' then Result := CmdRouteList(Rest, AOut)
     else
     begin

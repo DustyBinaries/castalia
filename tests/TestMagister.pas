@@ -36,6 +36,7 @@ type
     procedure DerivedNames;
     procedure ValidIdentifiers;
     procedure MiddlewareNames;
+    procedure ModelNames;
   end;
 
   TTestMagisterSource = class(TTestCase)
@@ -45,6 +46,12 @@ type
     procedure EveryActionHasABody;
     procedure RegistrationLines;
     procedure MiddlewareSourceShape;
+    procedure ModelSourceFromFields;
+    procedure ModelSourceDefaultsToId;
+    procedure ModelSourceOnlyUsesStringsUnitWhenNeeded;
+    procedure FieldTypesAndAliases;
+    procedure FieldNamesAreCapitalisedAndValidated;
+    procedure BadFieldSpecs;
   end;
 
   TTestMakeController = class(TTestCase)
@@ -70,6 +77,9 @@ type
     procedure MakeMiddlewareHasNoResourceFlag;
     procedure MakeMiddlewareNeverOverwritesWithoutForce;
     procedure MakeMiddlewareRejectsBadNames;
+    procedure MakeModelWritesTheFile;
+    procedure MakeModelDefaultsAndFlags;
+    procedure MakeModelBadFieldsWriteNothing;
   end;
 
   TTestRouteList = class(TTestCase)
@@ -188,6 +198,15 @@ begin
   end;
 end;
 
+procedure TTestMagisterNames.ModelNames;
+begin
+  CheckEquals('User', ModelBaseName('user'));
+  CheckEquals('User', ModelBaseName('UserModel'));
+  CheckEquals('User', ModelBaseName('TUserModel'));
+  CheckEquals('UserModel', ModelUnitName('User'));
+  CheckEquals('TUser', ModelClassName('User'));
+end;
+
 { TTestMagisterSource }
 
 procedure TTestMagisterSource.PlainControllerHasOnlyIndex;
@@ -259,6 +278,140 @@ begin
   Check(Pos(#13#10'end.' + #13#10, S) > 0, 'ends with end.');
   CheckEquals('Auth := TAuthMiddleware.Create;   { free it when the app stops }' + #13#10 +
     'Router.Use(Auth.Handle);', MiddlewareRegistration('Auth'));
+end;
+
+procedure TTestMagisterSource.ModelSourceFromFields;
+var
+  F: TStringList;
+  S: string;
+begin
+  F := TStringList.Create;
+  try
+    ParseModelFields('name:string,age:int', F);
+    S := ModelSource('User', F);
+  finally
+    F.Free;
+  end;
+  Check(Pos('unit UserModel;', S) = 1, 'unit line');
+  Check(Pos('  Classes, CastaliaStrings;', S) > 0, 'uses');
+  Check(Pos('{$M+}', S) > 0, 'RTTI on');
+  Check(Pos('TUser = class(TPersistent)', S) > 0, 'class');
+  Check(Pos('    FName: TCString;', S) > 0, 'private field');
+  Check(Pos('    property Name: TCString read FName write FName;', S) > 0, 'property');
+  Check(Pos('    property Age: Integer read FAge write FAge;', S) > 0, 'second property');
+  Check(Pos('  published' + #13#10 + '    property Name', S) > 0, 'properties are published');
+  Check(Pos(#13#10'end.' + #13#10, S) > 0, 'ends with end.');
+end;
+
+procedure TTestMagisterSource.ModelSourceDefaultsToId;
+var
+  F: TStringList;
+  S: string;
+begin
+  F := TStringList.Create;
+  try
+    ParseModelFields('', F);
+    CheckEquals(0, F.Count);
+    S := ModelSource('Tag', F);
+  finally
+    F.Free;
+  end;
+  Check(Pos('    property Id: Integer read FId write FId;', S) > 0, S);
+end;
+
+procedure TTestMagisterSource.ModelSourceOnlyUsesStringsUnitWhenNeeded;
+var
+  F: TStringList;
+  S: string;
+begin
+  F := TStringList.Create;
+  try
+    ParseModelFields('age:int,paid:bool', F);
+    S := ModelSource('Order', F);
+  finally
+    F.Free;
+  end;
+  Check(Pos('CastaliaStrings', S) = 0, 'no TCString field, no unit');
+  Check(Pos('  Classes;', S) > 0);
+end;
+
+procedure TTestMagisterSource.FieldTypesAndAliases;
+var
+  F: TStringList;
+begin
+  F := TStringList.Create;
+  try
+    ParseModelFields('a:string,b:STR,c:text,d,e:int,f:Integer,g:int64,h:bigint,' +
+      'i:bool,j:boolean,k:float,l:double,m:real,n:date,o:datetime,p:currency,q:money', F);
+    CheckEquals(17, F.Count);
+    CheckEquals('TCString', F.Values['A']);
+    CheckEquals('TCString', F.Values['B']);
+    CheckEquals('TCString', F.Values['C']);
+    CheckEquals('TCString', F.Values['D'], 'no type means string');
+    CheckEquals('Integer', F.Values['E']);
+    CheckEquals('Integer', F.Values['F']);
+    CheckEquals('Int64', F.Values['G']);
+    CheckEquals('Int64', F.Values['H']);
+    CheckEquals('Boolean', F.Values['I']);
+    CheckEquals('Boolean', F.Values['J']);
+    CheckEquals('Double', F.Values['K']);
+    CheckEquals('Double', F.Values['L']);
+    CheckEquals('Double', F.Values['M']);
+    CheckEquals('TDateTime', F.Values['N']);
+    CheckEquals('TDateTime', F.Values['O']);
+    CheckEquals('Currency', F.Values['P']);
+    CheckEquals('Currency', F.Values['Q']);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TTestMagisterSource.FieldNamesAreCapitalisedAndValidated;
+var
+  F: TStringList;
+begin
+  F := TStringList.Create;
+  try
+    ParseModelFields(' first_name : string , zipCode:int ', F);
+    CheckEquals('First_name=TCString', F[0]);
+    CheckEquals('ZipCode=Integer', F[1]);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TTestMagisterSource.BadFieldSpecs;
+var
+  F: TStringList;
+  procedure Rejects(const ASpec, AWhat: string);
+  begin
+    try
+      ParseModelFields(ASpec, F);
+      Fail('accepted "' + ASpec + '" (' + AWhat + ')');
+    except
+      on E: EMagisterError do
+        Check(Pos(AWhat, E.Message) > 0, ASpec + ' -> ' + E.Message);
+    end;
+  end;
+begin
+  F := TStringList.Create;
+  try
+    Rejects('a,,b', 'empty field');
+    Rejects('a,', 'empty field');
+    Rejects('1a', 'not a valid field name');
+    Rejects('a b:int', 'not a valid field name');
+    Rejects(':int', 'not a valid field name');
+    Rejects('end:int', 'reserved word');
+    Rejects('label', 'reserved word');
+    Rejects('Class', 'reserved word');
+    Rejects('free', 'hide a member');
+    Rejects('ClassName:string', 'hide a member');
+    Rejects('a:int,A:string', 'listed twice');
+    Rejects('a:blob', 'Unknown type');
+    Rejects('a:', 'Unknown type');
+  finally
+    F.Free;
+  end;
 end;
 
 { TTestMakeController }
@@ -390,6 +543,7 @@ begin
   Check(Pos('route:list', FOut.Text) > 0);
   Check(Pos('make:controller', FOut.Text) > 0);
   Check(Pos('make:middleware', FOut.Text) > 0);
+  Check(Pos('make:model', FOut.Text) > 0);
   CheckEquals(0, Run(''), 'no arguments shows usage');
 end;
 
@@ -428,6 +582,39 @@ begin
   CheckEquals(1, Run('make:middleware ..\x ' + DirArg));
   Check(Pos('not a valid middleware name', FOut.Text) > 0, FOut.Text);
   CheckEquals(1, Run('make:middleware 9lives ' + DirArg));
+end;
+
+procedure TTestMakeController.MakeModelWritesTheFile;
+begin
+  CheckEquals(0, Run('make:model user --fields=name:string,age:int ' + DirArg), FOut.Text);
+  Check(FileExists(FDir + '\UserModel.pas'), 'file written');
+  Check(Pos('TUser = class(TPersistent)', ReadFile('UserModel.pas')) > 0);
+  Check(Pos('property Age: Integer', ReadFile('UserModel.pas')) > 0);
+  Check(Pos('UserModel', FOut.Text) > 0, FOut.Text);
+  Check(Pos('Bind(Model', FOut.Text) > 0, FOut.Text);
+end;
+
+procedure TTestMakeController.MakeModelDefaultsAndFlags;
+begin
+  CheckEquals(0, Run('make:model TagModel ' + DirArg), FOut.Text);
+  Check(Pos('property Id: Integer', ReadFile('TagModel.pas')) > 0);
+  CheckEquals(1, Run('make:model Tag ' + DirArg), 'exists');
+  CheckEquals(0, Run('make:model Tag --force --fields=title ' + DirArg), FOut.Text);
+  Check(Pos('property Title: TCString', ReadFile('TagModel.pas')) > 0);
+  CheckEquals(2, Run('make:model Tag --resource ' + DirArg), '--resource is for controllers');
+  CheckEquals(2, Run('make:model Tag --fields= ' + DirArg), 'empty --fields');
+  CheckEquals(2, Run('make:controller Tag --fields=a ' + DirArg), '--fields is for models');
+  CheckEquals(2, Run('make:model'), 'no name');
+  Check(Pos('model name is required', FOut.Text) > 0, FOut.Text);
+end;
+
+procedure TTestMakeController.MakeModelBadFieldsWriteNothing;
+begin
+  CheckEquals(1, Run('make:model Bad --fields=end:int ' + DirArg));
+  Check(Pos('reserved word', FOut.Text) > 0, FOut.Text);
+  Check(not FileExists(FDir + '\BadModel.pas'), 'nothing written');
+  CheckEquals(1, Run('make:model ..\x ' + DirArg));
+  Check(Pos('not a valid model name', FOut.Text) > 0, FOut.Text);
 end;
 
 { TTestRouteList }

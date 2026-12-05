@@ -6,7 +6,7 @@ unit MagisterGenerators;
 interface
 
 uses
-  SysUtils;
+  Classes, SysUtils;
 
 type
   EMagisterError = class(Exception);
@@ -36,6 +36,29 @@ function MiddlewareSource(const ABase: string): string;
   Middleware runs in registration order. Lines are joined by CRLF. }
 function MiddlewareRegistration(const ABase: string): string;
 
+{ Models. There is no data layer or base class yet (ROADMAP phase 5), so a model is
+  a TPersistent with published properties: what Glass Bead templates can read and
+  what Bind(Model, 'names') can fill from a request body.
+
+  'user', 'UserModel' and 'TUserModel' give 'User'; the unit is UserModel and the
+  class TUser. }
+function ModelBaseName(const AInput: string): string;
+function ModelUnitName(const ABase: string): string;      { 'UserModel' }
+function ModelClassName(const ABase: string): string;     { 'TUser' }
+
+{ Parses a field list such as 'name:string,age:int,active:bool' into AFields as
+  PropertyName=DelphiType lines ('Name=TCString', 'Age=Integer', 'Active=Boolean').
+  A field without a type is a string. Types: string/str/text, int/integer,
+  int64/bigint, bool/boolean, float/double/real, date/datetime, currency/money
+  (any case). Property names get an upper-case first letter. Raises EMagisterError
+  for an invalid or reserved name, a name that would hide a TObject member, a
+  duplicate (any case), an unknown type or an empty field. }
+procedure ParseModelFields(const ASpec: string; AFields: TStrings);
+
+{ The model unit for AFields (PropertyName=DelphiType lines, as ParseModelFields
+  gives; an empty list gives one 'Id: Integer'). Line breaks are CRLF. }
+function ModelSource(const ABase: string; AFields: TStrings): string;
+
 { 'User' -> 'UserController' (the unit name, and the file name without .pas). }
 function ControllerUnitName(const ABase: string): string;
 { 'User' -> 'TUserController'. }
@@ -60,6 +83,7 @@ const
   CRLF = #13#10;
   ControllerSuffix = 'Controller';
   MiddlewareSuffix = 'Middleware';
+  ModelSuffix = 'Model';
 
 function IsValidIdentifier(const S: string): Boolean;
 var
@@ -103,6 +127,169 @@ end;
 function MiddlewareBaseName(const AInput: string): string;
 begin
   Result := BaseNameWithSuffix(AInput, MiddlewareSuffix, 'middleware');
+end;
+
+function ModelBaseName(const AInput: string): string;
+begin
+  Result := BaseNameWithSuffix(AInput, ModelSuffix, 'model');
+end;
+
+function ModelUnitName(const ABase: string): string;
+begin
+  Result := ABase + ModelSuffix;
+end;
+
+function ModelClassName(const ABase: string): string;
+begin
+  Result := 'T' + ABase;
+end;
+
+const
+  ReservedWords: array[0..64] of string = (
+    'and', 'array', 'as', 'asm', 'begin', 'case', 'class', 'const', 'constructor',
+    'destructor', 'dispinterface', 'div', 'do', 'downto', 'else', 'end', 'except',
+    'exports', 'file', 'finalization', 'finally', 'for', 'function', 'goto', 'if',
+    'implementation', 'in', 'inherited', 'initialization', 'inline', 'interface',
+    'is', 'label', 'library', 'mod', 'nil', 'not', 'object', 'of', 'or', 'out',
+    'packed', 'procedure', 'program', 'property', 'raise', 'record', 'repeat',
+    'resourcestring', 'set', 'shl', 'shr', 'string', 'then', 'threadvar', 'to',
+    'try', 'type', 'unit', 'until', 'uses', 'var', 'while', 'with', 'xor');
+  { members every TPersistent has: a property of that name would hide them }
+  ObjectMembers: array[0..22] of string = (
+    'Assign', 'AfterConstruction', 'BeforeDestruction', 'ClassInfo', 'ClassName',
+    'ClassNameIs', 'ClassParent', 'ClassType', 'CleanupInstance', 'Create',
+    'DefaultHandler', 'Destroy', 'Dispatch', 'FieldAddress', 'Free', 'FreeInstance',
+    'GetInterface', 'GetNamePath', 'InheritsFrom', 'InstanceSize', 'MethodAddress',
+    'MethodName', 'NewInstance');
+  { alias -> Delphi type, one row per alias }
+  TypeAliases: array[0..16, 0..1] of string = (
+    ('string', 'TCString'), ('str', 'TCString'), ('text', 'TCString'),
+    ('int', 'Integer'), ('integer', 'Integer'), ('int64', 'Int64'),
+    ('bigint', 'Int64'), ('bool', 'Boolean'), ('boolean', 'Boolean'),
+    ('float', 'Double'), ('double', 'Double'), ('real', 'Double'),
+    ('date', 'TDateTime'), ('datetime', 'TDateTime'), ('currency', 'Currency'),
+    ('money', 'Currency'), ('decimal', 'Currency'));
+
+function InList(const AList: array of string; const S: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := Low(AList) to High(AList) do
+    if SameText(AList[I], S) then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+function DelphiTypeFor(const AAlias: string): string;
+var
+  I: Integer;
+begin
+  for I := Low(TypeAliases) to High(TypeAliases) do
+    if SameText(TypeAliases[I, 0], AAlias) then
+    begin
+      Result := TypeAliases[I, 1];
+      Exit;
+    end;
+  Result := '';
+end;
+
+procedure ParseModelFields(const ASpec: string; AFields: TStrings);
+var
+  Rest, Item, FieldName, FieldType, TypeName: string;
+  P: Integer;
+  More: Boolean;
+begin
+  AFields.Clear;
+  Rest := Trim(ASpec);
+  if Rest = '' then Exit;
+  More := True;
+  while More do
+  begin
+    P := Pos(',', Rest);
+    More := P > 0;      { a trailing comma leaves an empty last field: an error }
+    if P > 0 then
+    begin
+      Item := Trim(Copy(Rest, 1, P - 1));
+      Rest := Copy(Rest, P + 1, MaxInt);
+    end
+    else
+    begin
+      Item := Trim(Rest);
+      Rest := '';
+    end;
+    if Item = '' then
+      raise EMagisterError.Create('The field list has an empty field.');
+    P := Pos(':', Item);
+    if P > 0 then
+    begin
+      FieldName := Trim(Copy(Item, 1, P - 1));
+      TypeName := Trim(Copy(Item, P + 1, MaxInt));
+    end
+    else
+    begin
+      FieldName := Item;
+      TypeName := 'string';
+    end;
+    if not IsValidIdentifier(FieldName) then
+      raise EMagisterError.Create('"' + FieldName + '" is not a valid field name: ' +
+        'use letters, digits and "_", not starting with a digit.');
+    FieldName[1] := UpCase(FieldName[1]);
+    if InList(ReservedWords, FieldName) then
+      raise EMagisterError.Create('"' + FieldName + '" is a reserved word and cannot be a field name.');
+    if InList(ObjectMembers, FieldName) then
+      raise EMagisterError.Create('"' + FieldName + '" would hide a member every object has; pick another name.');
+    FieldType := DelphiTypeFor(TypeName);
+    if FieldType = '' then
+      raise EMagisterError.Create('Unknown type "' + TypeName + '" for field "' + FieldName +
+        '". Use string, int, int64, bool, float, date or currency.');
+    if AFields.IndexOfName(FieldName) >= 0 then
+      raise EMagisterError.Create('The field "' + FieldName + '" is listed twice.');
+    AFields.Add(FieldName + '=' + FieldType);
+  end;
+end;
+
+function ModelSource(const ABase: string; AFields: TStrings): string;
+var
+  F: TStringList;
+  I: Integer;
+  Uses_, Privates, Props: string;
+begin
+  F := TStringList.Create;
+  try
+    F.AddStrings(AFields);
+    if F.Count = 0 then F.Add('Id=Integer');
+    Uses_ := 'Classes';
+    for I := 0 to F.Count - 1 do
+    begin
+      if F.Values[F.Names[I]] = 'TCString' then
+        if Pos('CastaliaStrings', Uses_) = 0 then Uses_ := Uses_ + ', CastaliaStrings';
+      Privates := Privates + '    F' + F.Names[I] + ': ' + F.Values[F.Names[I]] + ';' + CRLF;
+      Props := Props + '    property ' + F.Names[I] + ': ' + F.Values[F.Names[I]] +
+        ' read F' + F.Names[I] + ' write F' + F.Names[I] + ';' + CRLF;
+    end;
+  finally
+    F.Free;
+  end;
+  Result :=
+    'unit ' + ModelUnitName(ABase) + ';' + CRLF + CRLF +
+    '{ A model: its published properties are what Glass Bead templates can read and' + CRLF +
+    '  what Bind(Model, ''names'') can fill from a request body (only the names you' + CRLF +
+    '  list there). Delphi 7 stores RTTI only for published members. }' + CRLF + CRLF +
+    'interface' + CRLF + CRLF +
+    'uses' + CRLF +
+    '  ' + Uses_ + ';' + CRLF + CRLF +
+    'type' + CRLF +
+    '  {$M+}' + CRLF +
+    '  ' + ModelClassName(ABase) + ' = class(TPersistent)' + CRLF +
+    '  private' + CRLF + Privates +
+    '  published' + CRLF + Props +
+    '  end;' + CRLF +
+    '  {$M-}' + CRLF + CRLF +
+    'implementation' + CRLF + CRLF +
+    'end.' + CRLF;
 end;
 
 function MiddlewareUnitName(const ABase: string): string;

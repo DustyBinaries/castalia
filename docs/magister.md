@@ -6,12 +6,12 @@ framework units) and builds with `make` in that folder (`build\Magister.exe`).
     magister route:list [app.exe]
     magister make:controller <Name> [--resource|-r] [--dir=<folder>] [--force]
     magister make:middleware <Name> [--dir=<folder>] [--force]
+    magister make:model <Name> [--fields=name:string,age:int,...] [--dir=<folder>] [--force]
     magister help
 
 Exit codes: 0 ok, 1 the command failed, 2 usage error.
 
-Planned (ROADMAP phase 4): `new`, `serve`, `build`, `make:model`,
-`make:migration`, `migrate`. Only the commands above exist.
+Planned (ROADMAP phase 4): `new`, `serve`, `build`, `make:migration`, `migrate`. Only the commands above exist.
 
 ## route:list
 
@@ -91,6 +91,37 @@ Router.Use(Auth.Handle);
 Middleware is global and runs in registration order, so register it before the
 routes it should guard and after anything that must run first (for example CORS
 before an auth check).
+
+## make:model
+
+    magister make:model Product --fields=name,price:money,stock:int,active:bool
+
+Writes `ProductModel.pas` with `TProduct = class(TPersistent)` and one published
+property per field (private field `FName`, `property Name: TCString read FName write
+FName;`, ...). There is no data layer or model base class yet (ROADMAP phase 5), so
+this is a plain data class: Glass Bead templates read its published properties and a
+controller fills it from a request body with `Bind(Model, 'name,price')` (an
+allowlist, see [Controllers](controllers.md)). `product`, `ProductModel` and
+`TProductModel` all mean `Product`; the class is `T<Name>`, the unit `<Name>Model`.
+
+Without `--fields` the model has one `Id: Integer`. Each field is `name` or
+`name:type`; no type means string. Types (any case):
+
+| Type | Delphi type |
+|------|-------------|
+| `string`, `str`, `text` | `TCString` (UTF-8, see [Strings](strings.md)); adds `CastaliaStrings` to `uses` |
+| `int`, `integer` | `Integer` |
+| `int64`, `bigint` | `Int64` |
+| `bool`, `boolean` | `Boolean` |
+| `float`, `double`, `real` | `Double` |
+| `date`, `datetime` | `TDateTime` |
+| `currency`, `money`, `decimal` | `Currency` |
+
+Field names get an upper-case first letter. Magister refuses a field that is
+invalid, a Pascal reserved word (`end`, `label`, `class`, ...), would hide a member
+every object has (`Free`, `ClassName`, ...), is listed twice (any case), has an
+unknown type, or leaves an empty entry (`a,,b`, trailing comma). Nothing is written
+in that case. `--dir`, `--force` and the overwrite rule are as for `make:controller`.
 
 Generated files use CRLF line breaks. `MagisterGenerators` is pure text-in/text-out
 (`ControllerSource`, `ControllerBaseName`, ...) and `MagisterCommands.RunCommand`
