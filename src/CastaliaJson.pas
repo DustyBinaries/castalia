@@ -13,19 +13,20 @@ unit CastaliaJson;
 interface
 
 uses
-  Classes, SysUtils, Jsons;
+  Classes, SysUtils, Jsons, CastaliaStrings;
 
-// Returns S (UTF-8) as a quoted, escaped JSON string literal.
-function JsonStr(const S: string): string;
+// Returns AText as a quoted, escaped JSON string literal.
+function JsonStr(const AText: TCString): TCString;
 
 // Parses a FLAT JSON object (string/number/true/false/null values) into
 // Name=Value pairs using json4delphi. Nested objects/arrays or malformed
 // input return False; null becomes ''.
-function JsonParseFlat(const AJson: string; Dest: TStrings): Boolean;
+function JsonParseFlat(const AJson: TCString; Dest: TStrings): Boolean;
 
 implementation
 
-function CodePointToUtf8(CP: Cardinal): string;
+{$IFNDEF CASTALIA_MODERN}
+function CodePointToUtf8(CP: Cardinal): TCString;
 begin
   if CP < $80 then
     Result := Chr(Byte(CP))
@@ -43,7 +44,7 @@ begin
               Chr(Byte($80 or (CP and $3F)));
 end;
 
-function HexAt(const S: string; P: Integer; out Value: Cardinal): Boolean;
+function HexAt(const S: TCString; P: Integer; out Value: Cardinal): Boolean;
 var
   I: Integer;
   C: Char;
@@ -69,7 +70,7 @@ end;
 { Jsons.Decode turns \uXXXX into a single Char (lossy above $FF on D7).
   Rewrite escapes >= $80 (incl. surrogate pairs) to raw UTF-8 bytes beforehand;
   ASCII escapes (", \u000a, ...) are left for Jsons to decode. }
-function NormalizeUnicodeEscapes(const S: string): string;
+function NormalizeUnicodeEscapes(const S: TCString): TCString;
 var
   I: Integer;
   CP, Low: Cardinal;
@@ -105,9 +106,10 @@ begin
     end;
   end;
 end;
+{$ENDIF}
 
-function JsonStr(const S: string): string;
-  function U16(AUnit: Cardinal): string;
+function JsonStr(const AText: TCString): TCString;
+  function U16(AUnit: Cardinal): TCString;
   begin
     Result := '\u' + LowerCase(IntToHex(AUnit, 4));
   end;
@@ -117,7 +119,9 @@ var
   I, N, K: Integer;
   B: Byte;
   CP: Cardinal;
+  S: TUtf8Bytes;
 begin
+  S := CStrToUtf8(AText);   { work on UTF-8 bytes on every compiler }
   { manual decode: D7's UTF8Decode rejects 4-byte sequences }
   V := TJsonValue.Create(nil);
   try
@@ -128,7 +132,7 @@ begin
       B := Byte(S[I]);
       if B < $80 then
       begin
-        Result := Result + V.Encode(S[I]);          { json4delphi escaping }
+        Result := Result + V.Encode(string(S[I]));          { json4delphi escaping }
         Inc(I);
         Continue;
       end;
@@ -170,7 +174,7 @@ begin
   end;
 end;
 
-function JsonParseFlat(const AJson: string; Dest: TStrings): Boolean;
+function JsonParseFlat(const AJson: TCString; Dest: TStrings): Boolean;
 var
   Obj: TJsonObject;
   I: Integer;
@@ -181,7 +185,11 @@ begin
   Obj := TJsonObject.Create;
   try
     try
+{$IFDEF CASTALIA_MODERN}
+      Obj.Parse(AJson);   { UTF-16 build: Jsons decodes \uXXXX natively (unverified) }
+{$ELSE}
       Obj.Parse(NormalizeUnicodeEscapes(AJson));
+{$ENDIF}
     except
       on Exception do Exit;     { json4delphi raises on malformed input }
     end;

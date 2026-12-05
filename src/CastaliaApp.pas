@@ -7,7 +7,7 @@ interface
 uses
   Classes, SysUtils, SyncObjs,
   IdCustomHTTPServer, IdHTTPServer, IdContext,
-  CastaliaHttp, CastaliaRouter;
+  CastaliaStrings, CastaliaHttp, CastaliaRouter;
 
 type
   TCastaliaApp = class
@@ -17,7 +17,7 @@ type
     FLogLock: TCriticalSection;
     procedure HandleCommand(AContext: TIdContext;
       ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
-    procedure Log(const ALine: string);
+    procedure Log(const ALine: TCString);
   public
     constructor Create(APort: Word);
     destructor Destroy; override;
@@ -70,7 +70,7 @@ begin
     FServer.Active := False;
 end;
 
-procedure TCastaliaApp.Log(const ALine: string);
+procedure TCastaliaApp.Log(const ALine: TCString);
 begin
   FLogLock.Enter;
   try

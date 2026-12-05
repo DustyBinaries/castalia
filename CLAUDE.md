@@ -26,6 +26,7 @@ Test units are `tests/Test*.pas`; register new ones in `tests/CastaliaTests.dpr`
 ## Architecture
 
 - `src/Castalia.inc` — included by every unit (`{$I Castalia.inc}`). Sets `{$H+}`, defines `CASTALIA_D7` (VER150) and `CASTALIA_MODERN` (CompilerVersion >= 20). Modern-only features (closures, generics) must be gated behind `CASTALIA_MODERN`.
+- `CastaliaStrings` — `TCString` (AnsiString holding UTF-8 on D7, UnicodeString on 2009+) plus edge converters `CStrToUtf8`/`Utf8ToCStr` (and `AnsiToCStr`/`CStrToAnsi` for system-codepage components). Use `TCString` in all public APIs; convert only at the edges (Indy body read/write, DB, files). The modern branch is not compiled/tested yet (only D7 is installed).
 - `CastaliaApp` — `TCastaliaApp` wraps `TIdHTTPServer`; `OnCommandGet` and `OnCommandOther` (PUT/DELETE/PATCH/OPTIONS) both route to `HandleCommand`, which adapts Indy objects into `TCastaliaRequest`/`TCastaliaResponse` and dispatches to the router. Ships built-in `CorsMiddleware`, `LogMiddleware`, and `Health` handler.
 - `CastaliaHttp` — framework's own request/response types; Indy is meant to stay isolated behind these so the server layer can be swapped.
 - `CastaliaRouter` — verbs, `:param` path segments, groups/prefixes, and a middleware pipeline. Middleware order is registration order; a middleware stops the pipeline by setting `Proceed := False` after writing a response (e.g. CORS must precede auth so preflight skips the key check).

@@ -8,6 +8,7 @@ uses
   SysUtils,
   TestFramework,
   TextTestRunner,
+  TestCastaliaStrings in 'TestCastaliaStrings.pas',
   TestCastaliaJson in 'TestCastaliaJson.pas',
   TestCastaliaRouter in 'TestCastaliaRouter.pas',
   TestCastaliaHttp in 'TestCastaliaHttp.pas',

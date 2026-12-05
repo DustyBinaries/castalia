@@ -5,7 +5,7 @@ unit CastaliaHttp;
 interface
 
 uses
-  Classes, SysUtils, IdCustomHTTPServer;
+  Classes, SysUtils, IdCustomHTTPServer, CastaliaStrings;
 
 type
   { Raise from anywhere in a handler to produce a JSON error response. }
@@ -13,7 +13,7 @@ type
   private
     FStatus: Integer;
   public
-    constructor Create(AStatus: Integer; const AMessage: string);
+    constructor Create(AStatus: Integer; const AMessage: TCString);
     property Status: Integer read FStatus;
   end;
 
@@ -21,47 +21,47 @@ type
   private
     FInfo: TIdHTTPRequestInfo;
     FRouteParams: TStringList;
-    FBody: string;
+    FBody: TCString;
     FBodyLoaded: Boolean;
     { In-memory mode (no Indy): used by unit tests }
     FMemory: Boolean;
-    FMethod, FPath: string;
+    FMethod, FPath: TCString;
     FHeaders, FQuery: TStringList;
-    function GetMethod: string;
-    function GetPath: string;
-    function GetBody: string;
+    function GetMethod: TCString;
+    function GetPath: TCString;
+    function GetBody: TCString;
   public
     constructor Create(AInfo: TIdHTTPRequestInfo); overload;
     { Builds a request without Indy (for tests). AHeaders/AQuery are Name=Value lines. }
-    constructor Create(const AMethod, APath: string; const ABody: string = '';
-      const AHeaders: string = ''; const AQuery: string = ''); overload;
+    constructor Create(const AMethod, APath: TCString; const ABody: TCString = '';
+      const AHeaders: TCString = ''; const AQuery: TCString = ''); overload;
     destructor Destroy; override;
-    function Header(const AName: string): string;
-    function Query(const AName: string; const ADefault: string = ''): string;
-    function Route(const AName: string): string;
-    property Method: string read GetMethod;
-    property Path: string read GetPath;
-    property Body: string read GetBody;
+    function Header(const AName: TCString): TCString;
+    function Query(const AName: TCString; const ADefault: TCString = ''): TCString;
+    function Route(const AName: TCString): TCString;
+    property Method: TCString read GetMethod;
+    property Path: TCString read GetPath;
+    property Body: TCString read GetBody;
     property RouteParams: TStringList read FRouteParams;
   end;
 
   TCastaliaResponse = class
   private
     FStatus: Integer;
-    FBody: string;
-    FContentType: string;
+    FBody: TCString;
+    FContentType: TCString;
     FHeaders: TStringList;
   public
     constructor Create;
     destructor Destroy; override;
-    procedure SetHeader(const AName, AValue: string);
-    procedure Json(AStatus: Integer; const AJson: string);
-    procedure Error(AStatus: Integer; const AMessage: string);
+    procedure SetHeader(const AName, AValue: TCString);
+    procedure Json(AStatus: Integer; const AJson: TCString);
+    procedure Error(AStatus: Integer; const AMessage: TCString);
     procedure NoContent;
     procedure WriteTo(AInfo: TIdHTTPResponseInfo);
     property Status: Integer read FStatus write FStatus;
-    property Body: string read FBody write FBody;
-    property ContentType: string read FContentType write FContentType;
+    property Body: TCString read FBody write FBody;
+    property ContentType: TCString read FContentType write FContentType;
   end;
 
 implementation
@@ -71,7 +71,7 @@ uses
 
 { EHttpError }
 
-constructor EHttpError.Create(AStatus: Integer; const AMessage: string);
+constructor EHttpError.Create(AStatus: Integer; const AMessage: TCString);
 begin
   inherited Create(AMessage);
   FStatus := AStatus;
@@ -87,7 +87,7 @@ begin
 end;
 
 constructor TCastaliaRequest.Create(const AMethod, APath, ABody, AHeaders,
-  AQuery: string);
+  AQuery: TCString);
 begin
   inherited Create;
   FMemory := True;
@@ -110,7 +110,7 @@ begin
   inherited Destroy;
 end;
 
-function TCastaliaRequest.GetMethod: string;
+function TCastaliaRequest.GetMethod: TCString;
 begin
   if FMemory then
     Result := FMethod
@@ -118,7 +118,7 @@ begin
     Result := UpperCase(FInfo.Command);
 end;
 
-function TCastaliaRequest.GetPath: string;
+function TCastaliaRequest.GetPath: TCString;
 begin
   if FMemory then
     Result := FPath
@@ -126,22 +126,26 @@ begin
     Result := FInfo.Document;
 end;
 
-function TCastaliaRequest.GetBody: string;
+function TCastaliaRequest.GetBody: TCString;
+var
+  Raw: TUtf8Bytes;
 begin
   if not FBodyLoaded then
   begin
     FBodyLoaded := True;
     if Assigned(FInfo.PostStream) and (FInfo.PostStream.Size > 0) then
     begin
+      { read raw bytes, then decode UTF-8 -> TCString at the edge }
       FInfo.PostStream.Position := 0;
-      SetLength(FBody, FInfo.PostStream.Size);
-      FInfo.PostStream.ReadBuffer(FBody[1], Length(FBody));
+      SetLength(Raw, FInfo.PostStream.Size);
+      FInfo.PostStream.ReadBuffer(Raw[1], Length(Raw));
+      FBody := Utf8ToCStr(Raw);
     end;
   end;
   Result := FBody;
 end;
 
-function TCastaliaRequest.Header(const AName: string): string;
+function TCastaliaRequest.Header(const AName: TCString): TCString;
 begin
   if FMemory then
     Result := FHeaders.Values[AName]
@@ -149,7 +153,7 @@ begin
     Result := FInfo.RawHeaders.Values[AName];
 end;
 
-function TCastaliaRequest.Query(const AName, ADefault: string): string;
+function TCastaliaRequest.Query(const AName, ADefault: TCString): TCString;
 begin
   if FMemory then
     Result := FQuery.Values[AName]
@@ -159,7 +163,7 @@ begin
     Result := ADefault;
 end;
 
-function TCastaliaRequest.Route(const AName: string): string;
+function TCastaliaRequest.Route(const AName: TCString): TCString;
 begin
   Result := FRouteParams.Values[AName];
 end;
@@ -180,19 +184,19 @@ begin
   inherited Destroy;
 end;
 
-procedure TCastaliaResponse.SetHeader(const AName, AValue: string);
+procedure TCastaliaResponse.SetHeader(const AName, AValue: TCString);
 begin
   FHeaders.Values[AName] := AValue;
 end;
 
-procedure TCastaliaResponse.Json(AStatus: Integer; const AJson: string);
+procedure TCastaliaResponse.Json(AStatus: Integer; const AJson: TCString);
 begin
   FStatus := AStatus;
   FContentType := 'application/json; charset=utf-8';
   FBody := AJson;
 end;
 
-procedure TCastaliaResponse.Error(AStatus: Integer; const AMessage: string);
+procedure TCastaliaResponse.Error(AStatus: Integer; const AMessage: TCString);
 begin
   Json(AStatus, '{"error":' + JsonStr(AMessage) + '}');
 end;
@@ -207,6 +211,7 @@ procedure TCastaliaResponse.WriteTo(AInfo: TIdHTTPResponseInfo);
 var
   I: Integer;
   Stream: TMemoryStream;
+  Raw: TUtf8Bytes;
 begin
   AInfo.ResponseNo := FStatus;
   AInfo.ContentType := FContentType;
@@ -214,9 +219,10 @@ begin
     AInfo.CustomHeaders.AddValue(FHeaders.Names[I], FHeaders.Values[FHeaders.Names[I]]);
   if (FBody <> '') and (FStatus <> 204) then
   begin
-    { raw bytes (UTF-8 by convention) - avoids any Ansi/Unicode re-encoding by Indy }
+    { raw UTF-8 bytes - avoids any Ansi/Unicode re-encoding by Indy }
+    Raw := CStrToUtf8(FBody);
     Stream := TMemoryStream.Create;
-    Stream.WriteBuffer(FBody[1], Length(FBody));
+    Stream.WriteBuffer(Raw[1], Length(Raw));
     Stream.Position := 0;
     AInfo.ContentStream := Stream;
     AInfo.FreeContentStream := True;
