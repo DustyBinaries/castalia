@@ -50,6 +50,8 @@ type
     FStopEvent: THandle;
     FStatusHandle: SERVICE_STATUS_HANDLE;
     FState: DWORD;
+    FLogFile: string;
+    FLogLock: TRTLCriticalSection;
     procedure ReportStatus(AState, AExitCode, ACheckPoint, AWaitHint: DWORD);
     procedure ServiceMain;
     procedure Control(ACode: DWORD);
@@ -58,6 +60,7 @@ type
     function Install: Integer;
     function Uninstall: Integer;
     procedure PrintHelp;
+    procedure Log(const AText: string);
   public
     { AName is the service's short name (letters, digits, no spaces: "net start Name"). }
     constructor Create(const AName, ADisplayName: string;
@@ -68,6 +71,9 @@ type
     { Extra command-line text written after the exe path by -install. }
     property Arguments: string read FArguments write FArguments;
     property Name: string read FName;
+    { Where service mode writes its progress (a service has no console). Default:
+      C:\Windows\Temp\<Name>.service.log. '' turns it off. }
+    property LogFile: string read FLogFile write FLogFile;
   end;
 
 { The command an argument stands for: '-install', '--install' and '/install' (case
@@ -133,12 +139,45 @@ begin
   FOnStart := AOnStart;
   FOnStop := AOnStop;
   FStopEvent := CreateEvent(nil, True, False, nil);   { manual reset }
+  InitializeCriticalSection(FLogLock);
+  { the Windows temp folder: any service account can write there, unlike the
+    user's profile or the exe's folder }
+  SetLength(FLogFile, MAX_PATH);
+  SetLength(FLogFile, GetWindowsDirectory(PChar(FLogFile), MAX_PATH));
+  FLogFile := IncludeTrailingPathDelimiter(FLogFile) + 'Temp' + PathDelim + FName + '.service.log';
+  { Windows starts ServiceMain on a thread Delphi did not create: tell the memory
+    manager to lock, as SvcMgr does }
+  IsMultiThread := True;
+end;
+
+procedure TCastaliaServiceHost.Log(const AText: string);
+var
+  F: TextFile;
+begin
+  if FLogFile = '' then Exit;
+  EnterCriticalSection(FLogLock);
+  try
+    try
+      AssignFile(F, FLogFile);
+      if FileExists(FLogFile) then Append(F) else Rewrite(F);
+      try
+        WriteLn(F, FormatDateTime('yyyy-mm-dd hh:nn:ss', Now), '  ', AText);
+      finally
+        CloseFile(F);
+      end;
+    except
+      { logging must never take the service down }
+    end;
+  finally
+    LeaveCriticalSection(FLogLock);
+  end;
 end;
 
 destructor TCastaliaServiceHost.Destroy;
 begin
   if GHost = Self then GHost := nil;
   CloseHandle(FStopEvent);
+  DeleteCriticalSection(FLogLock);
   inherited Destroy;
 end;
 
@@ -192,22 +231,32 @@ end;
 
 procedure TCastaliaServiceHost.ServiceMain;
 begin
+  Log('ServiceMain entered');
   FStatusHandle := RegisterServiceCtrlHandler(PChar(FName), @ServiceControlCallback);
-  if FStatusHandle = 0 then Exit;
+  if FStatusHandle = 0 then
+  begin
+    Log('RegisterServiceCtrlHandler failed: ' + SysErrorMessage(GetLastError));
+    Exit;
+  end;
   ReportStatus(SERVICE_START_PENDING, 0, 1, 15000);
   SetCurrentDirectory(PChar(ExtractFilePath(ParamStr(0))));
+  Log('calling Start');
   try
     if Assigned(FOnStart) then FOnStart;
+    Log('Start returned');
   except
     on E: Exception do
     begin
+      Log('Start raised ' + E.ClassName + ': ' + E.Message);
       OutputDebugString(PChar(FName + ' failed to start: ' + E.Message));
       ReportStatus(SERVICE_STOPPED, 1, 0, 0);
       Exit;
     end;
   end;
   ReportStatus(SERVICE_RUNNING, 0, 0, 0);
+  Log('running');
   WaitForSingleObject(FStopEvent, INFINITE);
+  Log('stop requested');
   ReportStatus(SERVICE_STOP_PENDING, 0, 1, 15000);
   try
     if Assigned(FOnStop) then FOnStop;
@@ -216,6 +265,7 @@ begin
       OutputDebugString(PChar(FName + ' failed to stop cleanly: ' + E.Message));
   end;
   ReportStatus(SERVICE_STOPPED, 0, 0, 0);
+  Log('stopped');
 end;
 
 procedure TCastaliaServiceHost.Control(ACode: DWORD);
@@ -242,8 +292,15 @@ begin
   FillChar(Table, SizeOf(Table), 0);
   Table[0].lpServiceName := PChar(SvcName);
   Table[0].lpServiceProc := @ServiceMainCallback;
+  { only here, never for -install/-help: a log file created by an elevated admin
+    command could not be appended to by the service account }
+  Log('process started: ' + ParamStr(0) + ' ' + ParamStr(1));
+  Log('connecting to the service manager');
   if StartServiceCtrlDispatcher(Table[0]) then
-    Result := 0
+  begin
+    Log('dispatcher returned');
+    Result := 0;
+  end
   else if GetLastError = ERROR_FAILED_SERVICE_CONTROLLER_CONNECT then
     Result := -1                          { not started by the SCM }
   else
@@ -261,7 +318,9 @@ var
 begin
   Result := 1;
   Cmd := '"' + ParamStr(0) + '"';
-  if FArguments <> '' then Cmd := Cmd + ' ' + FArguments;
+  { a service started with -install would just try to install itself again }
+  if (FArguments <> '') and (ParseServiceCommand(FArguments) = scRun) then
+    Cmd := Cmd + ' ' + FArguments;
   SCM := OpenSCManager(nil, nil, SC_MANAGER_CREATE_SERVICE);
   if SCM = 0 then
   begin

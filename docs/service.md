@@ -50,6 +50,9 @@ the console, so double-clicking the exe just works.
 - The working directory becomes the exe's folder (Windows starts services in
   `System32`), so relative paths such as `todo.ini` or a `sessions` folder keep working.
 - There is no console: log to a file. `WriteLn` output goes nowhere.
+  The host itself logs its progress (process started, connecting to the service
+  manager, Start called/returned, stop) to `C:\Windows\Temp\<Name>.service.log`;
+  change or disable it with `Host.LogFile`.
 - `LocalService` has few rights. If the app writes files (sessions, data, uploads), give
   that account modify rights on the folder, or install under another account.
 - If `Start` raises, the service reports a failed start (service-specific error 1) and
@@ -60,8 +63,8 @@ the console, so double-clicking the exe just works.
 
 ## Status
 
-Console mode, `-help`, the `-install`/`-uninstall` error paths without elevation, and
-the argument parsing are tested. Registering, starting and stopping the real service
-needs an elevated prompt: run `CastaliaHello.exe -install`, `net start CastaliaHello`,
-`curl http://localhost:8080/health`, `net stop CastaliaHello`, then
-`CastaliaHello.exe -uninstall` to check it on your machine.
+Console mode, `-help`, argument parsing, and the real service (`-install`, `net start`,
+`net stop`, `-uninstall`) have been run on Windows 10. Registering a service needs an
+elevated prompt. If a service never starts (error 1053/2186), check
+`wevtutil qe System /q:"*[System[Provider[@Name='Service Control Manager']]]" /c:5 /rd:true /f:text`:
+the installed command line is shown in event 7045.

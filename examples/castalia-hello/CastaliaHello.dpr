@@ -137,8 +137,9 @@ begin
     Host := TCastaliaServiceHost.Create('CastaliaHello', 'Castalia Hello World',
       Hello.Start, Hello.Stop);
     try
-      if ParamStr(1) <> '' then
-        Host.Arguments := ParamStr(1);         { keep the port in an installed service }
+      { keep the port in an installed service (never the -install switch itself) }
+      if (ParamStr(1) <> '') and (ParseServiceCommand(ParamStr(1)) = scRun) then
+        Host.Arguments := ParamStr(1);
       ExitCode := Host.Run;
     finally
       Host.Free;

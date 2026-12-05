@@ -36,7 +36,7 @@
 - [x] Response helpers: `Json`, `Redirect`, `View` (`RespondView`), `Download`, `Html`, `Text`, status codes
 - [x] Static file serving, gzip (responses; static files left to nginx/Caddy), keep-alive tuning (`KeepAlive`, `ReadTimeoutMs`, `MaxConnections`, `MaxBodyBytes`)
 - [x] Exception handler producing proper 404/500 pages (HTML for browsers, JSON for APIs, `OnRenderError`, `ErrorViews`, `Debug`)
-- [ ] **Exit:** a "Hello World" server runs as a console app and as a Windows Service (`examples/castalia-hello`, `docs/service.md`: console mode is verified; registering and starting the real service needs an elevated prompt and has not been run yet)
+- [x] **Exit:** a "Hello World" server runs as a console app and as a Windows Service (`examples/castalia-hello`, `docs/service.md`; verified with install, start, stop, uninstall)
 
 ## Phase 2: Routing, middleware, controllers
 - [x] Router: verbs, parameters (`/users/:id`), constraints, named routes, groups, prefixes
