@@ -14,6 +14,10 @@ Requires Indy 10 from `%COMPONENTES%\Indy10` (recent revision, so PUT/PATCH/DELE
 
     dcc32 CastaliaUsersApi.dpr
 
+or, with the Borland `make` that ships with Delphi (uses `%COMPONENTES%`, outputs to `build\`):
+
+    make
+
 ## Endpoints
 
 | Method | Path               | Auth        | Notes                                  |
