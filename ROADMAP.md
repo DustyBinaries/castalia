@@ -1,8 +1,10 @@
 # Castalia Roadmap
 
+> Progress: tick `- [x]` when an item is done (verified, not just written). A phase is complete when its **Exit** box is ticked.
+
 ## Foundational decisions (settle before writing code)
 
-**1. The Delphi 7 floor defines the whole design.** Delphi 7 has no generics, anonymous methods, attributes, class helpers, `for..in`, or Unicode strings. Those only arrive in D2005 through D2010. So the core must be written in the D7 subset:
+- [x] **1. The Delphi 7 floor defines the whole design.** Delphi 7 has no generics, anonymous methods, attributes, class helpers, `for..in`, or Unicode strings. Those only arrive in D2005 through D2010. So the core must be written in the D7 subset:
 
 - Handlers are `procedure of object` or plain procedures, not closures.
 - Controllers are discovered through `published` methods and `TObject.MethodAddress`, which works in D7.
@@ -10,89 +12,90 @@
 - Collections are typed wrapper classes over `TObjectList`/`TStringList`.
 - Modern conveniences (anonymous route handlers, generic repositories) go in an opt-in layer behind `{$IFDEF CASTALIA_MODERN}`, which you enable using `CompilerVersion`.
 
-**2. Strings.** Define one alias (`TCString`) and fix a convention: UTF-8 internally, `AnsiString` on D7 and `UnicodeString` on 2009+. Convert at the edges (Indy, DB, templates). Deciding this late is very expensive.
+- [ ] **2. Strings.** Define one alias (`TCString`) and fix a convention: UTF-8 internally, `AnsiString` on D7 and `UnicodeString` on 2009+. Convert at the edges (Indy, DB, templates). Deciding this late is very expensive.
 
-**3. Indy version.** D7 ships Indy 9, which is too limited. Require **Indy 10** (located at `%COMPONENTES%\Indy10`) as the minimum (installable on D7) and build on `TIdHTTPServer`/`TIdContext`. Wrap Indy completely behind Castalia's own `IRequest`/`IResponse` so you can swap the server layer later. For TLS, plan on `IdSSLOpenSSL`, and look at TaurusTLS for newer OpenSSL support.
+- [x] **3. Indy version.** D7 ships Indy 9, which is too limited. Require **Indy 10** (located at `%COMPONENTES%\Indy10`) as the minimum (installable on D7) and build on `TIdHTTPServer`/`TIdContext`. Wrap Indy completely behind Castalia's own `IRequest`/`IResponse` so you can swap the server layer later. For TLS, plan on `IdSSLOpenSSL`, and look at TaurusTLS for newer OpenSSL support.
 
-**4. Concurrency model.** Indy is thread-per-connection. That means no global mutable state, a request-scoped container, and thread-safe singletons. Recommend running behind nginx or Caddy for TLS and static files.
+- [ ] **4. Concurrency model.** Indy is thread-per-connection. That means no global mutable state, a request-scoped container, and thread-safe singletons. Recommend running behind nginx or Caddy for TLS and static files.
 
-**5. Test infrastructure.** DUnit (works on D7) plus CI that compiles with `dcc32` on at least D7, D2007, D2010, and one modern version.
+- [ ] **5. Test infrastructure.** DUnit (works on D7) plus CI that compiles with `dcc32` on at least D7, D2007, D2010, and one modern version.
 
 ---
 
 ## Phase 0: Foundations
-- Repo layout: `src/core`, `src/http`, `src/glassbead`, `src/magister`, `src/muses`, `tests`, `skeleton`
-- Compatibility include file (`castalia.inc`) with version defines
-- Core utilities: string helpers, UTF-8, dates, JSON (always via json4delphi, found at `%COMPONENTES%\ACBr\Fontes\Terceiros\json4delphi\src`; wrap it, don't write our own parser), logging interface
-- Config loader (`.ini`/JSON plus environment overrides)
-- Service container and service provider interface
-- **Exit:** the whole core compiles on D7 and a modern Delphi, with unit tests passing
+- [ ] Repo layout: `src/core`, `src/http`, `src/glassbead`, `src/magister`, `src/muses`, `tests`, `skeleton`
+- [x] Compatibility include file (`castalia.inc`) with version defines
+- [ ] Core utilities: string helpers, UTF-8, dates, logging interface
+- [x] JSON via json4delphi (`%COMPONENTES%\ACBr\Fontes\Terceiros\json4delphi\src`; wrap it, don't write our own parser): `CastaliaJson` wrapper
+- [ ] Config loader (`.ini`/JSON plus environment overrides)
+- [ ] Service container and service provider interface
+- [ ] **Exit:** the whole core compiles on D7 and a modern Delphi, with unit tests passing
 
 ## Phase 1: HTTP kernel
-- `IRequest`/`IResponse` over Indy: headers, query, form, multipart, JSON body, cookies, uploads
-- Response helpers: `Json`, `Redirect`, `View`, `Download`, status codes
-- Static file serving, gzip, keep-alive tuning
-- Exception handler producing proper 404/500 pages
-- **Exit:** a "Hello World" server runs as a console app and as a Windows Service
+- [ ] `IRequest`/`IResponse` over Indy: headers, query, form, multipart, JSON body, cookies, uploads
+- [ ] Response helpers: `Json`, `Redirect`, `View`, `Download`, status codes
+- [ ] Static file serving, gzip, keep-alive tuning
+- [ ] Exception handler producing proper 404/500 pages
+- [ ] **Exit:** a "Hello World" server runs as a console app and as a Windows Service
 
 ## Phase 2: Routing, middleware, controllers
-- Router: verbs, parameters (`/users/:id`), constraints, named routes, groups, prefixes
-- Middleware pipeline (`IMiddleware.Handle(Request, Next)`)
-- Controllers with published actions and automatic parameter binding
-- Route caching so the table isn't rebuilt on every start
-- **Exit:** a small REST API works end-to-end with auth middleware
+- [ ] Router: verbs, parameters (`/users/:id`), constraints, named routes, groups, prefixes
+- [ ] Middleware pipeline (`IMiddleware.Handle(Request, Next)`)
+- [ ] Controllers with published actions and automatic parameter binding
+- [ ] Route caching so the table isn't rebuilt on every start
+- [ ] **Exit:** a small REST API works end-to-end with auth middleware
 
 ## Phase 3: Glass Bead (templating)
-- **Lexer, parser, AST, then an interpreter**, with no runtime Pascal compilation
-- Blade-like syntax: `{{ escaped }}`, `{!! raw !!}`, `@if/@else`, `@foreach`, `@extends/@section/@yield`, `@include`, comments
-- Value model based on `Variant` (available in D7) plus object/property access through published RTTI
-- Auto-escaping by default, with filters (`|upper`, `|date`, ...)
-- Compiled-template cache on disk, invalidated by file time
-- Custom directives registered by plugins
-- Error messages with template file and line number
-- **Exit:** layouts, partials, and loops render correctly, with a benchmark baseline
+- [ ] **Lexer, parser, AST, then an interpreter**, with no runtime Pascal compilation
+- [ ] Blade-like syntax: `{{ escaped }}`, `{!! raw !!}`, `@if/@else`, `@foreach`, `@extends/@section/@yield`, `@include`, comments
+- [ ] Value model based on `Variant` (available in D7) plus object/property access through published RTTI
+- [ ] Auto-escaping by default, with filters (`|upper`, `|date`, ...)
+- [ ] Compiled-template cache on disk, invalidated by file time
+- [ ] Custom directives registered by plugins
+- [ ] Error messages with template file and line number
+- [ ] **Exit:** layouts, partials, and loops render correctly, with a benchmark baseline
 - *Later option:* have Magister compile templates to `.pas` units for maximum speed
 
 ## Phase 4: Magister (CLI)
-- Console tool that works without a particular IDE version installed
-- `magister new <app>` scaffolds `.dpr` + `.dof/.cfg` (D7) or `.dproj` (newer)
-- `magister serve` (build and run), `magister build --delphi=7|2007|…` (detects installs via the registry and calls `dcc32`/`msbuild`)
-- Generators: `make:controller`, `make:model`, `make:middleware`, `make:migration`, `make:muse`
-- `route:list`, `glassbead:compile`, `migrate`, `migrate:rollback`
-- **Exit:** a new project goes from zero to running with three commands
+- [ ] Console tool that works without a particular IDE version installed
+- [ ] `magister new <app>` scaffolds `.dpr` + `.dof/.cfg` (D7) or `.dproj` (newer)
+- [ ] `magister serve` (build and run), `magister build --delphi=7|2007|…` (detects installs via the registry and calls `dcc32`/`msbuild`)
+- [ ] Generators: `make:controller`, `make:model`, `make:middleware`, `make:migration`, `make:muse`
+- [ ] `route:list`, `glassbead:compile`, `migrate`, `migrate:rollback`
+- [ ] **Exit:** a new project goes from zero to running with three commands
 
 ## Phase 5: Data layer
-- An abstract `IConnection` driver interface so Castalia isn't tied to one component set (D7 has no FireDAC, so adapters for IBX/Zeos/ADO, with Firebird as the first target)
-- Query builder (fluent, no generics): `Table('users').Where('age','>',18).Get`
-- Active-record-style models via published properties
-- Migrations with a versioned history table, plus seeders
-- Transactions, parameterized queries only (SQL injection safety by default)
-- **Exit:** CRUD plus migrations on Firebird and one other database
+- [ ] An abstract `IConnection` driver interface so Castalia isn't tied to one component set (D7 has no FireDAC, so adapters for IBX/Zeos/ADO, with Firebird as the first target)
+- [ ] Query builder (fluent, no generics): `Table('users').Where('age','>',18).Get`
+- [ ] Active-record-style models via published properties
+- [ ] Migrations with a versioned history table, plus seeders
+- [ ] Transactions, parameterized queries only (SQL injection safety by default)
+- [ ] **Exit:** CRUD plus migrations on Firebird and one other database
 
 ## Phase 6: Application services
-- Sessions (memory/file/DB stores), cookies with signing
-- Validation (rule strings like `required|email|min:3`, error bags)
-- Authentication and CSRF protection
-- Cache interface, events/listeners, mail (`TIdSMTP`), scheduler, simple job queue
-- **Exit:** a login-protected CRUD app with forms works without extra libraries
+- [ ] Sessions (memory/file/DB stores), cookies with signing
+- [ ] Validation (rule strings like `required|email|min:3`, error bags)
+- [ ] Authentication and CSRF protection
+- [ ] Cache interface, events/listeners, mail (`TIdSMTP`), scheduler, simple job queue
+- [ ] **Exit:** a login-protected CRUD app with forms works without extra libraries
 
 ## Phase 7: Muses (plugins)
 Two tiers, shipped in this order:
-1. **Compile-time muses (primary):** a muse is a unit implementing `IMuse` (register services, routes, directives, commands). Each muse has a manifest, `magister muse:install` regenerates a registry unit, and everything links statically. This is the most reliable approach across Delphi versions.
-2. **Runtime muses (optional, later):** DLLs with a pure-interface ABI (not BPLs, which are tied to an exact compiler version) for hot-pluggable extensions.
+- [ ] **Compile-time muses (primary):** a muse is a unit implementing `IMuse` (register services, routes, directives, commands). Each muse has a manifest, `magister muse:install` regenerates a registry unit, and everything links statically. This is the most reliable approach across Delphi versions.
+- [ ] **Runtime muses (optional, later):** DLLs with a pure-interface ABI (not BPLs, which are tied to an exact compiler version) for hot-pluggable extensions.
 
 First-party muses make good dogfooding: Auth, Mailer, Admin scaffolding, OpenAPI generator.
 
 ## Phase 8: Production hardening
-- TLS, request limits, timeouts, graceful shutdown
-- Structured logging, health endpoint, metrics hooks
-- Windows Service and Linux (FPC/Delphi Linux) deployment notes
-- Load tests and profiling, memory-leak checks (FastMM in full-debug mode)
-- Security review: headers, path traversal in static files, upload handling
+- [ ] TLS, request limits, timeouts, graceful shutdown
+- [ ] Structured logging, health endpoint, metrics hooks
+- [ ] Windows Service and Linux (FPC/Delphi Linux) deployment notes
+- [ ] Load tests and profiling, memory-leak checks (FastMM in full-debug mode)
+- [ ] Security review: headers, path traversal in static files, upload handling
 
 ## Phase 9: Docs and 1.0
-- Documentation site (rendered with Glass Bead itself), a "Getting Started" tutorial, and a skeleton repo
-- Semantic versioning, changelog, and a published compatibility matrix per Delphi version
+- [ ] Documentation site (rendered with Glass Bead itself), a "Getting Started" tutorial, and a skeleton repo
+- [ ] Semantic versioning, changelog, and a published compatibility matrix per Delphi version
 
 ---
 
