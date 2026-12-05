@@ -1,0 +1,34 @@
+# Castalia documentation
+
+Castalia is a Laravel-inspired web framework for Delphi 7 and up. The design
+source of truth is [`ROADMAP.md`](../ROADMAP.md); these pages document what is
+actually built.
+
+| Page | Unit | What it covers |
+|------|------|----------------|
+| [Strings](strings.md) | `CastaliaStrings` | `TCString`, the UTF-8 convention, edge converters |
+| [Configuration](configuration.md) | `CastaliaConfig` | INI files with environment overrides |
+| [Service container](container.md) | `CastaliaContainer` | GUID-keyed dependency injection, lifetimes, scopes, providers |
+
+## Ground rules
+
+- Core code stays in the Delphi 7 subset: no generics, anonymous methods,
+  attributes, class helpers or `for..in`. Anything newer must sit behind
+  `{$IFDEF CASTALIA_MODERN}`. Every unit starts with `{$I Castalia.inc}`.
+- Indy serves one thread per connection. Avoid global mutable state; each page
+  states its thread-safety contract.
+- Use `TCString` (not `string`) in public APIs. See [Strings](strings.md).
+
+## Building and testing
+
+    cd tests
+    make test          # DUnit suite; exit code is non-zero on failure
+
+Add new test units to `tests/CastaliaTests.dpr` (`uses`) and to the dependency
+line in `tests/Makefile`. The example API is built from
+`examples/castalia-users-api` with `dcc32 CastaliaUsersApi.dpr` or `make`.
+
+## Status
+
+Verified on Delphi 7 only. The `CASTALIA_MODERN` (Delphi 2009+) branches are
+written but have not been compiled yet; each page flags the parts affected.
