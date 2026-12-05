@@ -1,7 +1,7 @@
 # JSON (`CastaliaJson`)
 
 A thin layer over json4delphi (unit `Jsons`). It exposes
-two functions.
+three functions.
 
 **Rule:** all JSON reading and writing in Castalia goes through json4delphi.
 Do not hand-roll a parser or serializer. The unit only adds the UTF-8 handling
@@ -63,11 +63,45 @@ end;
 | nested object or array value | returns `False`, `Dest` empty |
 | malformed JSON, or an empty string | returns `False`, `Dest` empty |
 
-`Dest` is cleared first. Because values are text, a missing key and a `null` both
-read as `''`; use `Dest.IndexOfName('x') >= 0` to tell them apart. Parse numbers
-yourself with `StrToIntDef`.
+`Dest` is cleared first. Because values are text, an empty string, a `null` and a
+missing key all read as `''` through `Dest.Values['x']`. To tell "present" from
+"missing", use `Dest.IndexOfName('x') >= 0`: keys with empty or `null` values are
+kept. (Note that assigning `''` to `TStringList.Values[...]` deletes the entry, which
+is why the unit adds the pair with `Add` instead.) If a key appears twice, the last
+value wins. Parse numbers yourself with `StrToIntDef`.
 
 `\uXXXX` escapes in the input decode to correct text, including surrogate pairs.
+
+## `JsonParseFlatArray`
+
+```pascal
+function JsonParseFlatArray(const AJson: TCString; Items: TObjectList): Boolean;
+```
+
+Parses a JSON **array of flat objects**, such as a list stored in a file. Each element
+becomes a new `TStringList` of `Name=Value` pairs, with the same value rules as
+`JsonParseFlat`. `Items` must be a `TObjectList` that owns its objects:
+
+```pascal
+Rows := TObjectList.Create(True);
+try
+  if not JsonParseFlatArray(Text, Rows) then
+    raise Exception.Create('bad file');
+  for I := 0 to Rows.Count - 1 do
+    Title := TStringList(Rows[I]).Values['title'];
+finally
+  Rows.Free;
+end;
+```
+
+| Input | Result |
+|-------|--------|
+| `[{"id":1},{"id":2}]` | two rows |
+| `[]` | `True`, no rows |
+| not an array, an element that is not an object, a nested value, malformed JSON, or an empty string | `False`, `Items` empty |
+
+`examples/castalia-todo-app` uses it to load its todo file; to write one it builds the
+text with `JsonStr` and `Format`.
 
 ## Why the extra handling
 
@@ -85,7 +119,7 @@ Keep this behaviour when extending the unit. See [Strings](strings.md) for the
 
 ## Caveats
 
-- Only flat objects are parsed. Nested payloads need a new function built on
+- Only flat objects (and arrays of them) are parsed. Nested payloads need a new function built on
   json4delphi's `TJsonObject`/`TJsonArray`; `Jsons` types should stay inside this
   unit.
 - On modern Delphi (`CASTALIA_MODERN`) the input is passed to json4delphi

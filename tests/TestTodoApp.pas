@@ -1,0 +1,531 @@
+unit TestTodoApp;
+
+{$I ..\src\Castalia.inc}
+
+interface
+
+uses
+  Windows, Classes, SysUtils, TestFramework,
+  CastaliaStrings, CastaliaContainer, CastaliaHttp, CastaliaApp,
+  TodoStore, TodoController;
+
+type
+  TTestTodoStore = class(TTestCase)
+  private
+    FFile: string;
+    procedure WriteRaw(const AData: string);
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure AddPersistsAndReloads;
+    procedure IdsKeepIncreasingAfterRemove;
+    procedure UpdateChangesOnlyFlaggedFields;
+    procedure UpdateMissingReturnsFalse;
+    procedure UnicodeTitleSurvivesReload;
+    procedure EmptyFileIsEmptyList;
+    procedure Utf8BomIsTolerated;
+    procedure CorruptFileRaisesAndIsNotOverwritten;
+    procedure NoTempFileLeftBehind;
+  end;
+
+  TTestTodoApi = class(TTestCase)
+  private
+    FApp: TCastaliaApp;
+    FController: TTodoController;
+    FFile: string;
+    FStore: ITodoStore;
+    function Call(const AMethod, APath: string; const ABody: string = ''): TCastaliaResponse;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure ListStartsEmpty;
+    procedure CreateReturns201WithLocation;
+    procedure CreateRejectsEmptyTitle;
+    procedure CreateRejectsTooLongTitle;
+    procedure CreateRejectsNonObjectBody;
+    procedure ShowAndNotFound;
+    procedure InvalidIdIs400;
+    procedure PatchTogglesDone;
+    procedure PatchRejectsBadDone;
+    procedure PatchNeedsAField;
+    procedure PatchMissingIs404;
+    procedure DeleteThenGone;
+    procedure FilterByDone;
+    procedure BadFilterIs400;
+    procedure ServesHtmlPage;
+    procedure DataSurvivesAppRestart;
+  end;
+
+implementation
+
+function TempFile(const AName: string): string;
+var
+  Buf: array[0..MAX_PATH] of Char;
+begin
+  GetTempPath(MAX_PATH, Buf);
+  Result := string(Buf) + AName;
+end;
+
+const
+  Euro = #$E2#$82#$AC;
+  Smile = #$F0#$9F#$98#$80;
+
+{ TTestTodoStore }
+
+procedure TTestTodoStore.SetUp;
+begin
+  FFile := TempFile('castalia_todo_store_test.json');
+  DeleteFile(FFile);
+end;
+
+procedure TTestTodoStore.TearDown;
+begin
+  DeleteFile(FFile);
+  DeleteFile(FFile + '.tmp');
+end;
+
+procedure TTestTodoStore.WriteRaw(const AData: string);
+var
+  FS: TFileStream;
+begin
+  FS := TFileStream.Create(FFile, fmCreate);
+  try
+    if AData <> '' then FS.WriteBuffer(AData[1], Length(AData));
+  finally
+    FS.Free;
+  end;
+end;
+
+procedure TTestTodoStore.AddPersistsAndReloads;
+var
+  S: ITodoStore;
+  Items: TTodoArray;
+begin
+  S := TJsonFileTodoStore.Create(FFile);
+  S.Add('one');
+  S.Add('two');
+  S := nil;
+  S := TJsonFileTodoStore.Create(FFile);
+  Items := S.All;
+  CheckEquals(2, Length(Items));
+  CheckEquals('one', Items[0].Title);
+  CheckEquals(1, Items[0].Id);
+  CheckEquals('two', Items[1].Title);
+  CheckFalse(Items[1].Done);
+  CheckTrue(Items[1].CreatedAt <> '');
+end;
+
+procedure TTestTodoStore.IdsKeepIncreasingAfterRemove;
+var
+  S: ITodoStore;
+begin
+  S := TJsonFileTodoStore.Create(FFile);
+  S.Add('a');
+  S.Add('b');
+  Check(S.Remove(1));
+  CheckEquals(3, S.Add('c').Id, 'ids are not reused within a run');
+end;
+
+procedure TTestTodoStore.UpdateChangesOnlyFlaggedFields;
+var
+  S: ITodoStore;
+  Item: TTodoItem;
+begin
+  S := TJsonFileTodoStore.Create(FFile);
+  S.Add('keep');
+  Check(S.Update(1, False, '', True, True, Item));
+  CheckEquals('keep', Item.Title);
+  Check(Item.Done);
+  Check(S.Update(1, True, 'renamed', False, False, Item));
+  CheckEquals('renamed', Item.Title);
+  Check(Item.Done, 'done untouched by a title-only update');
+end;
+
+procedure TTestTodoStore.UpdateMissingReturnsFalse;
+var
+  S: ITodoStore;
+  Item: TTodoItem;
+begin
+  S := TJsonFileTodoStore.Create(FFile);
+  CheckFalse(S.Update(42, True, 'x', False, False, Item));
+  CheckFalse(S.Remove(42));
+  CheckFalse(S.Find(42, Item));
+end;
+
+procedure TTestTodoStore.UnicodeTitleSurvivesReload;
+var
+  S: ITodoStore;
+  Item: TTodoItem;
+begin
+  S := TJsonFileTodoStore.Create(FFile);
+  S.Add('price ' + Euro + ' ' + Smile);
+  S := nil;
+  S := TJsonFileTodoStore.Create(FFile);
+  Check(S.Find(1, Item));
+  CheckEquals('price ' + Euro + ' ' + Smile, Item.Title);
+end;
+
+procedure TTestTodoStore.EmptyFileIsEmptyList;
+var
+  S: ITodoStore;
+begin
+  WriteRaw('');
+  S := TJsonFileTodoStore.Create(FFile);
+  CheckEquals(0, Length(S.All));
+  CheckEquals(1, S.Add('first').Id);
+end;
+
+procedure TTestTodoStore.Utf8BomIsTolerated;
+var
+  S: ITodoStore;
+begin
+  WriteRaw(#$EF#$BB#$BF + '[{"id":7,"title":"bom","done":true,"created_at":"x"}]');
+  S := TJsonFileTodoStore.Create(FFile);
+  CheckEquals(1, Length(S.All));
+  CheckEquals(8, S.Add('next').Id);
+end;
+
+procedure TTestTodoStore.CorruptFileRaisesAndIsNotOverwritten;
+var
+  FS: TFileStream;
+  Left: string;
+begin
+  WriteRaw('[{"id":1,');
+  try
+    TJsonFileTodoStore.Create(FFile).Free;
+    Fail('expected ETodoStore');
+  except
+    on ETodoStore do ;
+  end;
+  { the unreadable file must be left exactly as it was, not replaced by []  }
+  FS := TFileStream.Create(FFile, fmOpenRead);
+  try
+    SetLength(Left, FS.Size);
+    FS.ReadBuffer(Left[1], FS.Size);
+  finally
+    FS.Free;
+  end;
+  CheckEquals('[{"id":1,', Left);
+end;
+
+procedure TTestTodoStore.NoTempFileLeftBehind;
+var
+  S: ITodoStore;
+begin
+  S := TJsonFileTodoStore.Create(FFile);
+  S.Add('x');
+  CheckFalse(FileExists(FFile + '.tmp'));
+  Check(FileExists(FFile));
+end;
+
+{ TTestTodoApi }
+
+procedure TTestTodoApi.SetUp;
+begin
+  FFile := TempFile('castalia_todo_api_test.json');
+  DeleteFile(FFile);
+  FStore := TJsonFileTodoStore.Create(FFile);
+  FApp := TCastaliaApp.Create(0);
+  FApp.Container.AddInstance(ITodoStore, FStore);
+  FController := TTodoController.Create;
+  FController.RegisterRoutes(FApp.Router);
+end;
+
+procedure TTestTodoApi.TearDown;
+begin
+  FController.Free;
+  FApp.Free;
+  FStore := nil;
+  DeleteFile(FFile);
+  DeleteFile(FFile + '.tmp');
+end;
+
+function TTestTodoApi.Call(const AMethod, APath, ABody: string): TCastaliaResponse;
+var
+  Req: TCastaliaRequest;
+begin
+  Req := TCastaliaRequest.Create(AMethod, APath, ABody);
+  try
+    Result := TCastaliaResponse.Create;
+    FApp.Handle(Req, Result);
+  finally
+    Req.Free;
+  end;
+end;
+
+procedure TTestTodoApi.ListStartsEmpty;
+var
+  R: TCastaliaResponse;
+begin
+  R := Call('GET', '/api/todos');
+  try
+    CheckEquals(200, R.Status);
+    CheckEquals('{"data":[],"meta":{"total":0}}', R.Body);
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TTestTodoApi.CreateReturns201WithLocation;
+var
+  R: TCastaliaResponse;
+begin
+  R := Call('POST', '/api/todos', '{"title":"  Buy milk  "}');
+  try
+    CheckEquals(201, R.Status);
+    Check(Pos('"title":"Buy milk"', R.Body) > 0, 'title trimmed: ' + R.Body);
+    Check(Pos('"done":false', R.Body) > 0);
+    CheckEquals(1, Length(FStore.All));
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TTestTodoApi.CreateRejectsEmptyTitle;
+var
+  R: TCastaliaResponse;
+begin
+  R := Call('POST', '/api/todos', '{"title":"   "}');
+  try
+    CheckEquals(422, R.Status);
+    CheckEquals('{"error":"Validation failed","fields":{"title":"is required"}}', R.Body);
+  finally
+    R.Free;
+  end;
+  R := Call('POST', '/api/todos', '{}');
+  try
+    CheckEquals(422, R.Status, 'missing title');
+  finally
+    R.Free;
+  end;
+  CheckEquals(0, Length(FStore.All));
+end;
+
+procedure TTestTodoApi.CreateRejectsTooLongTitle;
+var
+  R: TCastaliaResponse;
+begin
+  R := Call('POST', '/api/todos', '{"title":"' + StringOfChar('x', MaxTitleLength + 1) + '"}');
+  try
+    CheckEquals(422, R.Status);
+  finally
+    R.Free;
+  end;
+  R := Call('POST', '/api/todos', '{"title":"' + StringOfChar('x', MaxTitleLength) + '"}');
+  try
+    CheckEquals(201, R.Status, 'exactly the limit is fine');
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TTestTodoApi.CreateRejectsNonObjectBody;
+var
+  R: TCastaliaResponse;
+begin
+  R := Call('POST', '/api/todos', '[1,2]');
+  try
+    CheckEquals(400, R.Status);
+  finally
+    R.Free;
+  end;
+  R := Call('POST', '/api/todos', '');
+  try
+    CheckEquals(400, R.Status, 'empty body');
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TTestTodoApi.ShowAndNotFound;
+var
+  R: TCastaliaResponse;
+begin
+  Call('POST', '/api/todos', '{"title":"a"}').Free;
+  R := Call('GET', '/api/todos/1');
+  try
+    CheckEquals(200, R.Status);
+    Check(Pos('"id":1', R.Body) > 0);
+  finally
+    R.Free;
+  end;
+  R := Call('GET', '/api/todos/2');
+  try
+    CheckEquals(404, R.Status);
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TTestTodoApi.InvalidIdIs400;
+var
+  R: TCastaliaResponse;
+begin
+  R := Call('GET', '/api/todos/abc');
+  try
+    CheckEquals(400, R.Status);
+  finally
+    R.Free;
+  end;
+  R := Call('DELETE', '/api/todos/0');
+  try
+    CheckEquals(400, R.Status);
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TTestTodoApi.PatchTogglesDone;
+var
+  R: TCastaliaResponse;
+begin
+  Call('POST', '/api/todos', '{"title":"a"}').Free;
+  R := Call('PATCH', '/api/todos/1', '{"done":true}');
+  try
+    CheckEquals(200, R.Status);
+    Check(Pos('"done":true', R.Body) > 0);
+    Check(Pos('"title":"a"', R.Body) > 0, 'title untouched');
+  finally
+    R.Free;
+  end;
+  R := Call('PATCH', '/api/todos/1', '{"done":false,"title":"b"}');
+  try
+    Check(Pos('"done":false', R.Body) > 0);
+    Check(Pos('"title":"b"', R.Body) > 0);
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TTestTodoApi.PatchRejectsBadDone;
+var
+  R: TCastaliaResponse;
+begin
+  Call('POST', '/api/todos', '{"title":"a"}').Free;
+  R := Call('PATCH', '/api/todos/1', '{"done":"maybe"}');
+  try
+    CheckEquals(422, R.Status);
+  finally
+    R.Free;
+  end;
+  R := Call('PATCH', '/api/todos/1', '{"title":""}');
+  try
+    CheckEquals(422, R.Status, 'empty title');
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TTestTodoApi.PatchNeedsAField;
+var
+  R: TCastaliaResponse;
+begin
+  Call('POST', '/api/todos', '{"title":"a"}').Free;
+  R := Call('PATCH', '/api/todos/1', '{}');
+  try
+    CheckEquals(400, R.Status);
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TTestTodoApi.PatchMissingIs404;
+var
+  R: TCastaliaResponse;
+begin
+  R := Call('PATCH', '/api/todos/9', '{"done":true}');
+  try
+    CheckEquals(404, R.Status);
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TTestTodoApi.DeleteThenGone;
+var
+  R: TCastaliaResponse;
+begin
+  Call('POST', '/api/todos', '{"title":"a"}').Free;
+  R := Call('DELETE', '/api/todos/1');
+  try
+    CheckEquals(204, R.Status);
+    CheckEquals('', R.Body);
+  finally
+    R.Free;
+  end;
+  R := Call('DELETE', '/api/todos/1');
+  try
+    CheckEquals(404, R.Status);
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TTestTodoApi.FilterByDone;
+var
+  R: TCastaliaResponse;
+  Req: TCastaliaRequest;
+begin
+  Call('POST', '/api/todos', '{"title":"open"}').Free;
+  Call('POST', '/api/todos', '{"title":"closed"}').Free;
+  Call('PATCH', '/api/todos/2', '{"done":true}').Free;
+  Req := TCastaliaRequest.Create('GET', '/api/todos', '', '', 'done=true');
+  R := TCastaliaResponse.Create;
+  try
+    FApp.Handle(Req, R);
+    Check(Pos('closed', R.Body) > 0);
+    Check(Pos('open', R.Body) = 0, 'open item filtered out');
+    Check(Pos('"total":1', R.Body) > 0);
+  finally
+    R.Free;
+    Req.Free;
+  end;
+end;
+
+procedure TTestTodoApi.BadFilterIs400;
+var
+  R: TCastaliaResponse;
+  Req: TCastaliaRequest;
+begin
+  Req := TCastaliaRequest.Create('GET', '/api/todos', '', '', 'done=maybe');
+  R := TCastaliaResponse.Create;
+  try
+    FApp.Handle(Req, R);
+    CheckEquals(400, R.Status);
+  finally
+    R.Free;
+    Req.Free;
+  end;
+end;
+
+procedure TTestTodoApi.ServesHtmlPage;
+var
+  R: TCastaliaResponse;
+begin
+  R := Call('GET', '/');
+  try
+    CheckEquals(200, R.Status);
+    CheckEquals('text/html; charset=utf-8', R.ContentType);
+    Check(Pos('<title>Castalia TODO</title>', R.Body) > 0);
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TTestTodoApi.DataSurvivesAppRestart;
+var
+  Second: ITodoStore;
+begin
+  Call('POST', '/api/todos', '{"title":"persist me"}').Free;
+  Second := TJsonFileTodoStore.Create(FFile);     { a fresh process would do this }
+  CheckEquals(1, Length(Second.All));
+  CheckEquals('persist me', Second.All[0].Title);
+end;
+
+initialization
+  RegisterTest(TTestTodoStore.Suite);
+  RegisterTest(TTestTodoApi.Suite);
+
+end.

@@ -13,6 +13,13 @@ actually built.
 | [Configuration](configuration.md) | `CastaliaConfig` | INI files with environment overrides |
 | [Service container](container.md) | `CastaliaContainer` | GUID-keyed dependency injection, lifetimes, scopes, providers |
 
+## Examples
+
+| Example | Shows |
+|---------|-------|
+| [`examples/castalia-users-api`](../examples/castalia-users-api/README.md) | REST resource controller, middleware (CORS, API key), in-memory data |
+| [`examples/castalia-todo-app`](../examples/castalia-todo-app/README.md) | a todo list stored in a JSON file, with a web page: config, service container, router, JSON |
+
 ## Ground rules
 
 - Core code stays in the Delphi 7 subset: no generics, anonymous methods,

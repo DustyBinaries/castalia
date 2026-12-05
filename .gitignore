@@ -3,3 +3,6 @@
 
 /examples/castalia-users-api/build/
 /tests/build/
+/examples/castalia-todo-app/build/
+/examples/castalia-todo-app/todos.json
+/examples/castalia-todo-app/todos.json.tmp

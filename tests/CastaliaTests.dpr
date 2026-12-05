@@ -16,6 +16,10 @@ uses
   TestCastaliaRouter in 'TestCastaliaRouter.pas',
   TestCastaliaHttp in 'TestCastaliaHttp.pas',
   TestUsersApi in 'TestUsersApi.pas',
+  TestTodoApp in 'TestTodoApp.pas',
+  TodoStore in '..\examples\castalia-todo-app\TodoStore.pas',
+  TodoPage in '..\examples\castalia-todo-app\TodoPage.pas',
+  TodoController in '..\examples\castalia-todo-app\TodoController.pas',
   UserController in '..\examples\castalia-users-api\UserController.pas',
   ApiKeyGuard in '..\examples\castalia-users-api\ApiKeyGuard.pas';
 

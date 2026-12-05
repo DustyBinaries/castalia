@@ -13,7 +13,7 @@ unit CastaliaJson;
 interface
 
 uses
-  Classes, SysUtils, Jsons, CastaliaStrings;
+  Classes, SysUtils, Contnrs, Jsons, CastaliaStrings;
 
 // Returns AText as a quoted, escaped JSON string literal.
 function JsonStr(const AText: TCString): TCString;
@@ -22,6 +22,13 @@ function JsonStr(const AText: TCString): TCString;
 // Name=Value pairs using json4delphi. Nested objects/arrays or malformed
 // input return False; null becomes ''.
 function JsonParseFlat(const AJson: TCString; Dest: TStrings): Boolean;
+
+// Parses a JSON ARRAY whose elements are FLAT objects (same value rules as
+// JsonParseFlat). Each element becomes a new TStringList of Name=Value pairs
+// added to Items, which must be a TObjectList that owns its objects. Items is
+// cleared first; any non-object element, nested value or malformed input
+// returns False with Items empty. An empty array "[]" is valid (empty Items).
+function JsonParseFlatArray(const AJson: TCString; Items: TObjectList): Boolean;
 
 implementation
 
@@ -174,38 +181,96 @@ begin
   end;
 end;
 
+{ Copies a parsed object's pairs into Dest; False (Dest cleared) if any value is
+  an object or array. }
+function FlatObjectToStrings(Obj: TJsonObject; Dest: TStrings): Boolean;
+var
+  I, Idx: Integer;
+  Pair: TJsonPair;
+begin
+  Result := False;
+  Dest.Clear;
+  for I := 0 to Obj.Count - 1 do
+  begin
+    Pair := Obj.Items[I];
+    if Pair.Value.ValueType in [jvObject, jvArray] then
+    begin
+      Dest.Clear;
+      Exit;
+    end;
+    { Not Dest.Values[Name] := ...: assigning '' there DELETES the entry, which
+      would make an empty string indistinguishable from a missing key. }
+    Idx := Dest.IndexOfName(Pair.Name);
+    if Idx >= 0 then
+      Dest[Idx] := Pair.Name + '=' + Pair.Value.AsString   { duplicate key: last wins }
+    else
+      Dest.Add(Pair.Name + '=' + Pair.Value.AsString);     { null -> '' }
+  end;
+  Result := True;
+end;
+
+function PrepareInput(const AJson: TCString): TCString;
+begin
+{$IFDEF CASTALIA_MODERN}
+  Result := AJson;   { UTF-16 build: Jsons decodes \uXXXX natively (unverified) }
+{$ELSE}
+  Result := NormalizeUnicodeEscapes(AJson);
+{$ENDIF}
+end;
+
 function JsonParseFlat(const AJson: TCString; Dest: TStrings): Boolean;
 var
   Obj: TJsonObject;
-  I: Integer;
-  Pair: TJsonPair;
 begin
   Dest.Clear;
   Result := False;
   Obj := TJsonObject.Create;
   try
     try
-{$IFDEF CASTALIA_MODERN}
-      Obj.Parse(AJson);   { UTF-16 build: Jsons decodes \uXXXX natively (unverified) }
-{$ELSE}
-      Obj.Parse(NormalizeUnicodeEscapes(AJson));
-{$ENDIF}
+      Obj.Parse(PrepareInput(AJson));
     except
       on Exception do Exit;     { json4delphi raises on malformed input }
     end;
-    for I := 0 to Obj.Count - 1 do
+    Result := FlatObjectToStrings(Obj, Dest);
+  finally
+    Obj.Free;
+  end;
+end;
+
+function JsonParseFlatArray(const AJson: TCString; Items: TObjectList): Boolean;
+var
+  J: TJson;
+  I: Integer;
+  Row: TStringList;
+begin
+  Items.Clear;
+  Result := False;
+  J := TJson.Create;
+  try
+    try
+      J.Parse(PrepareInput(AJson));
+    except
+      on Exception do Exit;
+    end;
+    if J.StructType <> jsArray then Exit;
+    for I := 0 to J.JsonArray.Count - 1 do
     begin
-      Pair := Obj.Items[I];
-      if Pair.Value.ValueType in [jvObject, jvArray] then
+      if J.JsonArray[I].ValueType <> jvObject then
       begin
-        Dest.Clear;
+        Items.Clear;
         Exit;
       end;
-      Dest.Values[Pair.Name] := Pair.Value.AsString;   { null -> '' }
+      Row := TStringList.Create;
+      Items.Add(Row);
+      if not FlatObjectToStrings(J.JsonArray[I].AsObject, Row) then
+      begin
+        Items.Clear;
+        Exit;
+      end;
     end;
     Result := True;
   finally
-    Obj.Free;
+    J.Free;
   end;
 end;
 
