@@ -20,7 +20,7 @@ BUILD     = build
 DCCFLAGS  = -Q -N$(BUILD) -E$(BUILD) -U"$(SRC);$(DUNIT);$(INDY);$(JSON4D)" -I"$(SRC);$(ACBRINC)"
 
 FRAMEWORK = $(SRC)\Castalia.inc $(SRC)\CastaliaHttp.pas $(SRC)\CastaliaJson.pas \
-            $(SRC)\CastaliaRouter.pas $(SRC)\CastaliaStrings.pas
+            $(SRC)\CastaliaRouter.pas $(SRC)\CastaliaStrings.pas $(SRC)\CastaliaConfig.pas
 
 all: $(BUILD)\CastaliaTests.exe
 
