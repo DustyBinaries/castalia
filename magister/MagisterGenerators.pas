@@ -21,6 +21,21 @@ function IsValidIdentifier(const S: string): Boolean;
   empty or not a valid identifier. }
 function ControllerBaseName(const AInput: string): string;
 
+{ Same rules for middleware: 'auth', 'AuthMiddleware' and 'TAuthMiddleware' give
+  'Auth'. }
+function MiddlewareBaseName(const AInput: string): string;
+function MiddlewareUnitName(const ABase: string): string;     { 'AuthMiddleware' }
+function MiddlewareClassName(const ABase: string): string;    { 'TAuthMiddleware' }
+
+{ The complete middleware unit: a plain class (not a controller) whose
+  Handle(Req, Res, Proceed) matches TMiddlewareProc. The body is a stub that lets
+  every request through. Line breaks are CRLF. }
+function MiddlewareSource(const ABase: string): string;
+
+{ The lines to paste into the program: create the object, Router.Use(X.Handle).
+  Middleware runs in registration order. Lines are joined by CRLF. }
+function MiddlewareRegistration(const ABase: string): string;
+
 { 'User' -> 'UserController' (the unit name, and the file name without .pas). }
 function ControllerUnitName(const ABase: string): string;
 { 'User' -> 'TUserController'. }
@@ -44,6 +59,7 @@ implementation
 const
   CRLF = #13#10;
   ControllerSuffix = 'Controller';
+  MiddlewareSuffix = 'Middleware';
 
 function IsValidIdentifier(const S: string): Boolean;
 var
@@ -57,27 +73,86 @@ begin
       Result := False;
 end;
 
-function ControllerBaseName(const AInput: string): string;
+function BaseNameWithSuffix(const AInput, ASuffix, AKind: string): string;
 var
   HadSuffix: Boolean;
 begin
   Result := Trim(AInput);
-  HadSuffix := (Length(Result) > Length(ControllerSuffix)) and
-    SameText(Copy(Result, Length(Result) - Length(ControllerSuffix) + 1,
-      Length(ControllerSuffix)), ControllerSuffix);
+  HadSuffix := (Length(Result) > Length(ASuffix)) and
+    SameText(Copy(Result, Length(Result) - Length(ASuffix) + 1, Length(ASuffix)), ASuffix);
   if HadSuffix then
   begin
-    Delete(Result, Length(Result) - Length(ControllerSuffix) + 1, Length(ControllerSuffix));
+    Delete(Result, Length(Result) - Length(ASuffix) + 1, Length(ASuffix));
     { TUserController: a class name was typed, drop the T }
     if (Length(Result) > 1) and (Result[1] = 'T') and (Result[2] in ['A'..'Z']) then
       Delete(Result, 1, 1);
   end;
   if Result = '' then
-    raise EMagisterError.Create('The controller name is empty.');
+    raise EMagisterError.Create('The ' + AKind + ' name is empty.');
   if not IsValidIdentifier(Result) then
-    raise EMagisterError.Create('"' + AInput + '" is not a valid controller name: ' +
+    raise EMagisterError.Create('"' + AInput + '" is not a valid ' + AKind + ' name: ' +
       'use letters, digits and "_", not starting with a digit.');
   Result[1] := UpCase(Result[1]);
+end;
+
+function ControllerBaseName(const AInput: string): string;
+begin
+  Result := BaseNameWithSuffix(AInput, ControllerSuffix, 'controller');
+end;
+
+function MiddlewareBaseName(const AInput: string): string;
+begin
+  Result := BaseNameWithSuffix(AInput, MiddlewareSuffix, 'middleware');
+end;
+
+function MiddlewareUnitName(const ABase: string): string;
+begin
+  Result := ABase + MiddlewareSuffix;
+end;
+
+function MiddlewareClassName(const ABase: string): string;
+begin
+  Result := 'T' + ABase + MiddlewareSuffix;
+end;
+
+function MiddlewareRegistration(const ABase: string): string;
+begin
+  Result := ABase + ' := ' + MiddlewareClassName(ABase) +
+    '.Create;   { free it when the app stops }' + CRLF +
+    'Router.Use(' + ABase + '.Handle);';
+end;
+
+function MiddlewareSource(const ABase: string): string;
+var
+  C: string;
+begin
+  C := MiddlewareClassName(ABase);
+  Result :=
+    'unit ' + MiddlewareUnitName(ABase) + ';' + CRLF + CRLF +
+    '{ Middleware runs for every request, in the order it was registered with' + CRLF +
+    '  Router.Use. To stop the request, write a response and set Proceed := False;' + CRLF +
+    '  leaving Proceed alone passes the request on. Indy serves each connection on its' + CRLF +
+    '  own thread, so guard any shared state with a TCriticalSection. }' + CRLF + CRLF +
+    'interface' + CRLF + CRLF +
+    'uses' + CRLF +
+    '  SysUtils, CastaliaHttp, CastaliaRouter;' + CRLF + CRLF +
+    'type' + CRLF +
+    '  ' + C + ' = class' + CRLF +
+    '  public' + CRLF +
+    '    procedure Handle(Req: TCastaliaRequest; Res: TCastaliaResponse;' + CRLF +
+    '      var Proceed: Boolean);' + CRLF +
+    '  end;' + CRLF + CRLF +
+    'implementation' + CRLF + CRLF +
+    'procedure ' + C + '.Handle(Req: TCastaliaRequest; Res: TCastaliaResponse;' + CRLF +
+    '  var Proceed: Boolean);' + CRLF +
+    'begin' + CRLF +
+    '  { e.g. if Req.Header(''X-Token'') = '''' then' + CRLF +
+    '    begin' + CRLF +
+    '      Res.Error(401, ''Missing token'');' + CRLF +
+    '      Proceed := False;' + CRLF +
+    '    end; }' + CRLF +
+    'end;' + CRLF + CRLF +
+    'end.' + CRLF;
 end;
 
 function ControllerUnitName(const ABase: string): string;

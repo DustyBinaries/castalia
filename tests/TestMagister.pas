@@ -35,6 +35,7 @@ type
     procedure BaseNameRejectsBadInput;
     procedure DerivedNames;
     procedure ValidIdentifiers;
+    procedure MiddlewareNames;
   end;
 
   TTestMagisterSource = class(TTestCase)
@@ -43,6 +44,7 @@ type
     procedure ResourceControllerHasAllActionsAndId;
     procedure EveryActionHasABody;
     procedure RegistrationLines;
+    procedure MiddlewareSourceShape;
   end;
 
   TTestMakeController = class(TTestCase)
@@ -64,6 +66,10 @@ type
     procedure UsageErrors;
     procedure InvalidNameFailsWithoutWriting;
     procedure UnknownCommandAndHelp;
+    procedure MakeMiddlewareWritesTheFile;
+    procedure MakeMiddlewareHasNoResourceFlag;
+    procedure MakeMiddlewareNeverOverwritesWithoutForce;
+    procedure MakeMiddlewareRejectsBadNames;
   end;
 
   TTestRouteList = class(TTestCase)
@@ -165,6 +171,23 @@ begin
   Check(not IsValidIdentifier('a-b'));
 end;
 
+procedure TTestMagisterNames.MiddlewareNames;
+begin
+  CheckEquals('Auth', MiddlewareBaseName('auth'));
+  CheckEquals('Auth', MiddlewareBaseName('AuthMiddleware'));
+  CheckEquals('Auth', MiddlewareBaseName('TAuthMiddleware'));
+  CheckEquals('Tenant', MiddlewareBaseName('tenantmiddleware'));
+  CheckEquals('AuthMiddleware', MiddlewareUnitName('Auth'));
+  CheckEquals('TAuthMiddleware', MiddlewareClassName('Auth'));
+  try
+    MiddlewareBaseName('a b');
+    Fail('accepted a bad name');
+  except
+    on E: EMagisterError do
+      Check(Pos('middleware name', E.Message) > 0, E.Message);
+  end;
+end;
+
 { TTestMagisterSource }
 
 procedure TTestMagisterSource.PlainControllerHasOnlyIndex;
@@ -220,6 +243,22 @@ begin
     ControllerRegistration('User', True));
   CheckEquals('Router.Get(''/user'', TUserController, ''Index'');',
     ControllerRegistration('User', False));
+end;
+
+procedure TTestMagisterSource.MiddlewareSourceShape;
+var
+  S: string;
+begin
+  S := MiddlewareSource('Auth');
+  Check(Pos('unit AuthMiddleware;', S) = 1, 'unit line');
+  Check(Pos('TAuthMiddleware = class' + #13#10, S) > 0, 'plain class');
+  Check(Pos('TCastaliaController', S) = 0, 'not a controller');
+  Check(Pos('procedure Handle(Req: TCastaliaRequest; Res: TCastaliaResponse;' + #13#10 +
+    '      var Proceed: Boolean);', S) > 0, 'TMiddlewareProc signature');
+  Check(Pos('procedure TAuthMiddleware.Handle(', S) > 0, 'body');
+  Check(Pos(#13#10'end.' + #13#10, S) > 0, 'ends with end.');
+  CheckEquals('Auth := TAuthMiddleware.Create;   { free it when the app stops }' + #13#10 +
+    'Router.Use(Auth.Handle);', MiddlewareRegistration('Auth'));
 end;
 
 { TTestMakeController }
@@ -350,7 +389,45 @@ begin
   CheckEquals(0, Run('help'));
   Check(Pos('route:list', FOut.Text) > 0);
   Check(Pos('make:controller', FOut.Text) > 0);
+  Check(Pos('make:middleware', FOut.Text) > 0);
   CheckEquals(0, Run(''), 'no arguments shows usage');
+end;
+
+procedure TTestMakeController.MakeMiddlewareWritesTheFile;
+begin
+  CheckEquals(0, Run('make:middleware auth ' + DirArg), FOut.Text);
+  Check(FileExists(FDir + '\AuthMiddleware.pas'), 'file written');
+  Check(Pos('unit AuthMiddleware;', ReadFile('AuthMiddleware.pas')) = 1);
+  Check(Pos('Router.Use(Auth.Handle);', FOut.Text) > 0, FOut.Text);
+  Check(Pos('Auth := TAuthMiddleware.Create;', FOut.Text) > 0, FOut.Text);
+end;
+
+procedure TTestMakeController.MakeMiddlewareHasNoResourceFlag;
+begin
+  CheckEquals(2, Run('make:middleware auth --resource ' + DirArg));
+  Check(Pos('unknown or incomplete option', FOut.Text) > 0, FOut.Text);
+  Check(not FileExists(FDir + '\AuthMiddleware.pas'));
+  CheckEquals(2, Run('make:middleware'), 'no name');
+  Check(Pos('middleware name is required', FOut.Text) > 0, FOut.Text);
+end;
+
+procedure TTestMakeController.MakeMiddlewareNeverOverwritesWithoutForce;
+var
+  Before: string;
+begin
+  CheckEquals(0, Run('make:middleware Auth ' + DirArg));
+  Before := ReadFile('AuthMiddleware.pas');
+  CheckEquals(1, Run('make:middleware Auth ' + DirArg));
+  Check(Pos('already exists', FOut.Text) > 0, FOut.Text);
+  CheckEquals(0, Run('make:middleware Auth --force ' + DirArg), FOut.Text);
+  CheckEquals(Before, ReadFile('AuthMiddleware.pas'));
+end;
+
+procedure TTestMakeController.MakeMiddlewareRejectsBadNames;
+begin
+  CheckEquals(1, Run('make:middleware ..\x ' + DirArg));
+  Check(Pos('not a valid middleware name', FOut.Text) > 0, FOut.Text);
+  CheckEquals(1, Run('make:middleware 9lives ' + DirArg));
 end;
 
 { TTestRouteList }

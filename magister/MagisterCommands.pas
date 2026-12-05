@@ -20,6 +20,11 @@ function RunCommand(AArgs, AOut: TStrings): Integer;
   Writes <folder>\<Name>Controller.pas (default folder: the current directory). }
 function CmdMakeController(AArgs, AOut: TStrings): Integer;
 
+{ make:middleware <Name> [--dir=<folder>] [--force]
+  Writes <folder>\<Name>Middleware.pas: a plain class with a Handle method that
+  matches TMiddlewareProc, ready for Router.Use(Obj.Handle). }
+function CmdMakeMiddleware(AArgs, AOut: TStrings): Integer;
+
 { route:list [<app.exe>]
   Runs the app with -castalia-routes (see CastaliaRouteList) in the current
   directory and shows its route table. Without an argument it uses the only .exe in
@@ -48,6 +53,7 @@ begin
   AOut.Add('      --resource, -r   Index/Show/Store/Update/Delete instead of just Index');
   AOut.Add('      --dir=<folder>   where to write it (default: current directory)');
   AOut.Add('      --force          overwrite an existing file');
+  AOut.Add('  make:middleware <Name> [options]  generate a middleware unit (--dir, --force)');
   AOut.Add('  help                            this text');
 end;
 
@@ -85,13 +91,16 @@ begin
   end;
 end;
 
-function CmdMakeController(AArgs, AOut: TStrings): Integer;
+{ Shared by make:controller and make:middleware. }
+function MakeUnit(const ACmd: string; AMiddleware: Boolean; AArgs, AOut: TStrings): Integer;
 var
   I: Integer;
-  Name, Flag, Value, Dir, Base, FileName: string;
+  Name, Flag, Value, Dir, Base, FileName, Kind, UnitName, Source, Hint: string;
   Resource, Force: Boolean;
+  Lines: TStringList;
 begin
   Result := 2;
+  if AMiddleware then Kind := 'middleware' else Kind := 'controller';
   Name := '';
   Dir := '';
   Resource := False;
@@ -99,65 +108,93 @@ begin
   for I := 0 to AArgs.Count - 1 do
     if SplitFlag(AArgs[I], Flag, Value) then
     begin
-      if (Flag = '--resource') or (Flag = '-r') then Resource := True
+      if ((Flag = '--resource') or (Flag = '-r')) and not AMiddleware then Resource := True
       else if Flag = '--force' then Force := True
       else if (Flag = '--dir') and (Value <> '') then Dir := Value
       else
       begin
-        AOut.Add('make:controller: unknown or incomplete option "' + AArgs[I] + '"');
+        AOut.Add(ACmd + ': unknown or incomplete option "' + AArgs[I] + '"');
         Exit;
       end;
     end
     else if Name = '' then Name := AArgs[I]
     else
     begin
-      AOut.Add('make:controller: unexpected argument "' + AArgs[I] + '"');
+      AOut.Add(ACmd + ': unexpected argument "' + AArgs[I] + '"');
       Exit;
     end;
   if Name = '' then
   begin
-    AOut.Add('make:controller: a controller name is required, e.g. magister make:controller User');
+    AOut.Add(ACmd + ': a ' + Kind + ' name is required, e.g. magister ' + ACmd + ' User');
     Exit;
   end;
 
   Result := 1;
   try
-    Base := ControllerBaseName(Name);
+    if AMiddleware then Base := MiddlewareBaseName(Name)
+    else Base := ControllerBaseName(Name);
   except
     on E: EMagisterError do
     begin
-      AOut.Add('make:controller: ' + E.Message);
+      AOut.Add(ACmd + ': ' + E.Message);
       Exit;
     end;
   end;
+  if AMiddleware then
+  begin
+    UnitName := MiddlewareUnitName(Base);
+    Source := MiddlewareSource(Base);
+    Hint := MiddlewareRegistration(Base);
+  end
+  else
+  begin
+    UnitName := ControllerUnitName(Base);
+    Source := ControllerSource(Base, Resource);
+    Hint := ControllerRegistration(Base, Resource);
+  end;
   if Dir = '' then Dir := GetCurrentDir;
-  FileName := IncludeTrailingPathDelimiter(ExpandFileName(Dir)) +
-    ControllerUnitName(Base) + '.pas';
+  FileName := IncludeTrailingPathDelimiter(ExpandFileName(Dir)) + UnitName + '.pas';
   if FileExists(FileName) and not Force then
   begin
-    AOut.Add('make:controller: ' + FileName + ' already exists (use --force to overwrite).');
+    AOut.Add(ACmd + ': ' + FileName + ' already exists (use --force to overwrite).');
     Exit;
   end;
   if not ForceDirectories(ExtractFilePath(FileName)) then
   begin
-    AOut.Add('make:controller: cannot create folder ' + ExtractFilePath(FileName));
+    AOut.Add(ACmd + ': cannot create folder ' + ExtractFilePath(FileName));
     Exit;
   end;
   try
-    WriteTextFile(FileName, ControllerSource(Base, Resource));
+    WriteTextFile(FileName, Source);
   except
     on E: Exception do
     begin
-      AOut.Add('make:controller: cannot write ' + FileName + ': ' + E.Message);
+      AOut.Add(ACmd + ': cannot write ' + FileName + ': ' + E.Message);
       Exit;
     end;
   end;
 
   AOut.Add('Created ' + FileName);
   AOut.Add('');
-  AOut.Add('Add ' + ControllerUnitName(Base) + ' to the program''s uses clause and register it:');
-  AOut.Add('  ' + ControllerRegistration(Base, Resource));
+  AOut.Add('Add ' + UnitName + ' to the program''s uses clause and register it:');
+  Lines := TStringList.Create;
+  try
+    Lines.Text := Hint;
+    for I := 0 to Lines.Count - 1 do AOut.Add('  ' + Lines[I]);
+  finally
+    Lines.Free;
+  end;
   Result := 0;
+end;
+
+function CmdMakeController(AArgs, AOut: TStrings): Integer;
+begin
+  Result := MakeUnit('make:controller', False, AArgs, AOut);
+end;
+
+function CmdMakeMiddleware(AArgs, AOut: TStrings): Integer;
+begin
+  Result := MakeUnit('make:middleware', True, AArgs, AOut);
 end;
 
 function RunCaptured(const ACmdLine: string; AOutput: TStrings): Cardinal;
@@ -340,6 +377,7 @@ begin
   try
     while Rest.Count < AArgs.Count - 1 do Rest.Add(AArgs[Rest.Count + 1]);
     if Cmd = 'make:controller' then Result := CmdMakeController(Rest, AOut)
+    else if Cmd = 'make:middleware' then Result := CmdMakeMiddleware(Rest, AOut)
     else if Cmd = 'route:list' then Result := CmdRouteList(Rest, AOut)
     else
     begin

@@ -5,12 +5,13 @@ framework units) and builds with `make` in that folder (`build\Magister.exe`).
 
     magister route:list [app.exe]
     magister make:controller <Name> [--resource|-r] [--dir=<folder>] [--force]
+    magister make:middleware <Name> [--dir=<folder>] [--force]
     magister help
 
 Exit codes: 0 ok, 1 the command failed, 2 usage error.
 
-Planned (ROADMAP phase 4): `new`, `serve`, `build`, `make:model`, `make:middleware`,
-`make:migration`, `migrate`. Only the two commands above exist.
+Planned (ROADMAP phase 4): `new`, `serve`, `build`, `make:model`,
+`make:migration`, `migrate`. Only the commands above exist.
 
 ## route:list
 
@@ -68,6 +69,28 @@ target folder.
 - Afterwards it prints the line to register it, e.g.
   `Router.Resource('/order', TOrderController);` (the path is just the lower-cased
   name; there is no pluralising, edit it). Adding the unit to the `.dpr` is yours.
+
+## make:middleware
+
+    magister make:middleware Auth --dir=src\middleware
+
+Writes `AuthMiddleware.pas` with a plain class `TAuthMiddleware` (not a controller)
+whose `Handle(Req, Res, var Proceed)` matches `TMiddlewareProc`. The body is a
+stub that lets every request through, with a commented example of stopping one
+(`Res.Error(401, ...); Proceed := False;`). `auth`, `AuthMiddleware` and
+`TAuthMiddleware` all mean `Auth`. Same name rules, `--dir` and `--force`
+behaviour as `make:controller`; `--resource` is rejected.
+
+It prints how to wire it up (you free the object when the app stops):
+
+```pascal
+Auth := TAuthMiddleware.Create;
+Router.Use(Auth.Handle);
+```
+
+Middleware is global and runs in registration order, so register it before the
+routes it should guard and after anything that must run first (for example CORS
+before an auth check).
 
 Generated files use CRLF line breaks. `MagisterGenerators` is pure text-in/text-out
 (`ControllerSource`, `ControllerBaseName`, ...) and `MagisterCommands.RunCommand`
