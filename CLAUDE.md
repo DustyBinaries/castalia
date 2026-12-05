@@ -1,0 +1,31 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+Castalia is a Laravel-inspired web framework for **Delphi 7 and up** (Pascal). `ROADMAP.md` is the design source of truth (phases 0–9, planned components: Glass Bead templating, Magister CLI, Muses plugins, data layer). Only a first slice exists so far: HTTP kernel, router/middleware, JSON helpers, and one example app. Planned-but-unbuilt directories (`tests`, `skeleton`, `glassbead`, `magister`, `muses`) do not exist yet.
+
+## Build / run
+
+No build system, test suite, or linter exists yet. Compile with Delphi's command-line compiler from the example directory (requires **Indy 10** from `%COMPONENTES%\Indy10`, a recent revision so PUT/PATCH/DELETE bodies are read; add it to the compiler's unit search path):
+
+    cd examples/castalia-users-api
+    dcc32 CastaliaUsersApi.dpr
+
+The example serves on port 8080; the API key comes from env `CASTALIA_API_KEY` (default `dev-key`). The `.dpr` pulls framework units via relative paths (`..\src\*.pas`). Roadmap plans DUnit tests and multi-compiler CI (D7, D2007, D2010, modern) — none present yet.
+
+## Architecture
+
+- `src/Castalia.inc` — included by every unit (`{$I Castalia.inc}`). Sets `{$H+}`, defines `CASTALIA_D7` (VER150) and `CASTALIA_MODERN` (CompilerVersion >= 20). Modern-only features (closures, generics) must be gated behind `CASTALIA_MODERN`.
+- `CastaliaApp` — `TCastaliaApp` wraps `TIdHTTPServer`; `OnCommandGet` and `OnCommandOther` (PUT/DELETE/PATCH/OPTIONS) both route to `HandleCommand`, which adapts Indy objects into `TCastaliaRequest`/`TCastaliaResponse` and dispatches to the router. Ships built-in `CorsMiddleware`, `LogMiddleware`, and `Health` handler.
+- `CastaliaHttp` — framework's own request/response types; Indy is meant to stay isolated behind these so the server layer can be swapped.
+- `CastaliaRouter` — verbs, `:param` path segments, groups/prefixes, and a middleware pipeline. Middleware order is registration order; a middleware stops the pipeline by setting `Proceed := False` after writing a response (e.g. CORS must precede auth so preflight skips the key check).
+- `CastaliaJson` — small flat-object JSON parser/writer (no nested objects/arrays yet). **Rule:** all JSON reading/writing must use json4delphi from `%COMPONENTES%\ACBr\Fontes\Terceiros\json4delphi\src` (add to the search path); don't extend the home-grown parser — migrate it to a wrapper over json4delphi.
+- `examples/castalia-users-api` — reference usage: controllers are plain classes with a `RegisterRoutes(Router)` method; `ApiKeyGuard` is a middleware.
+
+## Constraints to respect (Delphi 7 subset)
+
+- No generics, anonymous methods, attributes, class helpers, `for..in`, or Unicode strings in core code. Handlers are `procedure of object` (`TRouteHandler`, `TMiddlewareProc`); collections use `TObjectList`/`TStringList`.
+- Indy serves one thread per connection: avoid global mutable state; guard shared state with `TCriticalSection` (see `TUserController`, `TCastaliaApp.Log`).
+- Roadmap decisions: UTF-8 internally (`AnsiString` on D7), DI via interfaces/GUIDs, parameterized SQL only, controllers via published methods + `MethodAddress` (planned).

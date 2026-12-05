@@ -1,0 +1,220 @@
+unit CastaliaRouter;
+
+{$I Castalia.inc}
+
+interface
+
+uses
+  Classes, SysUtils, Contnrs, CastaliaHttp;
+
+type
+  TRouteHandler = procedure(Req: TCastaliaRequest; Res: TCastaliaResponse) of object;
+  { Set Proceed := False to stop the pipeline (after writing a response). }
+  TMiddlewareProc = procedure(Req: TCastaliaRequest; Res: TCastaliaResponse;
+    var Proceed: Boolean) of object;
+
+  TRoute = class
+  private
+    FMethod: string;
+    FPattern: string;
+    FSegments: TStringList;
+    FHandler: TRouteHandler;
+  public
+    constructor Create(const AMethod, APattern: string; AHandler: TRouteHandler);
+    destructor Destroy; override;
+    function Match(const APath: string; AParams: TStrings): Boolean;
+    property Method: string read FMethod;
+    property Pattern: string read FPattern;
+    property Handler: TRouteHandler read FHandler;
+  end;
+
+  TCastaliaRouter = class
+  private
+    FRoutes: TObjectList;
+    FMiddleware: array of TMiddlewareProc;
+    FPrefix: string;
+    FPrefixStack: TStringList;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Use(AMiddleware: TMiddlewareProc);
+    procedure Group(const APrefix: string);
+    procedure EndGroup;
+    procedure Add(const AMethod, APattern: string; AHandler: TRouteHandler);
+    procedure Get(const APattern: string; AHandler: TRouteHandler);
+    procedure Post(const APattern: string; AHandler: TRouteHandler);
+    procedure Put(const APattern: string; AHandler: TRouteHandler);
+    procedure Patch(const APattern: string; AHandler: TRouteHandler);
+    procedure Delete(const APattern: string; AHandler: TRouteHandler);
+    procedure Dispatch(Req: TCastaliaRequest; Res: TCastaliaResponse);
+  end;
+
+implementation
+
+procedure SplitPath(const S: string; Parts: TStrings);
+var
+  I, Start: Integer;
+begin
+  Parts.Clear;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = '/') then
+    begin
+      if I > Start then
+        Parts.Add(Copy(S, Start, I - Start));
+      Start := I + 1;
+    end;
+end;
+
+{ TRoute }
+
+constructor TRoute.Create(const AMethod, APattern: string; AHandler: TRouteHandler);
+begin
+  inherited Create;
+  FMethod := UpperCase(AMethod);
+  FPattern := APattern;
+  FHandler := AHandler;
+  FSegments := TStringList.Create;
+  SplitPath(APattern, FSegments);
+end;
+
+destructor TRoute.Destroy;
+begin
+  FSegments.Free;
+  inherited Destroy;
+end;
+
+function TRoute.Match(const APath: string; AParams: TStrings): Boolean;
+var
+  Parts: TStringList;
+  I: Integer;
+begin
+  Result := False;
+  Parts := TStringList.Create;
+  try
+    SplitPath(APath, Parts);
+    if Parts.Count <> FSegments.Count then Exit;
+    for I := 0 to FSegments.Count - 1 do
+      if (FSegments[I] <> '') and (FSegments[I][1] = ':') then
+        AParams.Values[Copy(FSegments[I], 2, MaxInt)] := Parts[I]
+      else if FSegments[I] <> Parts[I] then
+        Exit;
+    Result := True;
+  finally
+    Parts.Free;
+  end;
+end;
+
+{ TCastaliaRouter }
+
+constructor TCastaliaRouter.Create;
+begin
+  inherited Create;
+  FRoutes := TObjectList.Create(True);
+  FPrefixStack := TStringList.Create;
+end;
+
+destructor TCastaliaRouter.Destroy;
+begin
+  FPrefixStack.Free;
+  FRoutes.Free;
+  inherited Destroy;
+end;
+
+procedure TCastaliaRouter.Use(AMiddleware: TMiddlewareProc);
+begin
+  SetLength(FMiddleware, Length(FMiddleware) + 1);
+  FMiddleware[High(FMiddleware)] := AMiddleware;
+end;
+
+procedure TCastaliaRouter.Group(const APrefix: string);
+begin
+  FPrefixStack.Add(FPrefix);
+  FPrefix := FPrefix + APrefix;
+end;
+
+procedure TCastaliaRouter.EndGroup;
+begin
+  if FPrefixStack.Count > 0 then
+  begin
+    FPrefix := FPrefixStack[FPrefixStack.Count - 1];
+    FPrefixStack.Delete(FPrefixStack.Count - 1);
+  end;
+end;
+
+procedure TCastaliaRouter.Add(const AMethod, APattern: string; AHandler: TRouteHandler);
+begin
+  FRoutes.Add(TRoute.Create(AMethod, FPrefix + APattern, AHandler));
+end;
+
+procedure TCastaliaRouter.Get(const APattern: string; AHandler: TRouteHandler);
+begin
+  Add('GET', APattern, AHandler);
+end;
+
+procedure TCastaliaRouter.Post(const APattern: string; AHandler: TRouteHandler);
+begin
+  Add('POST', APattern, AHandler);
+end;
+
+procedure TCastaliaRouter.Put(const APattern: string; AHandler: TRouteHandler);
+begin
+  Add('PUT', APattern, AHandler);
+end;
+
+procedure TCastaliaRouter.Patch(const APattern: string; AHandler: TRouteHandler);
+begin
+  Add('PATCH', APattern, AHandler);
+end;
+
+procedure TCastaliaRouter.Delete(const APattern: string; AHandler: TRouteHandler);
+begin
+  Add('DELETE', APattern, AHandler);
+end;
+
+procedure TCastaliaRouter.Dispatch(Req: TCastaliaRequest; Res: TCastaliaResponse);
+var
+  I: Integer;
+  Route: TRoute;
+  Proceed, PathMatched: Boolean;
+  Allow: string;
+begin
+  Proceed := True;
+  for I := 0 to High(FMiddleware) do
+  begin
+    FMiddleware[I](Req, Res, Proceed);
+    if not Proceed then Exit;
+  end;
+
+  PathMatched := False;
+  Allow := '';
+  for I := 0 to FRoutes.Count - 1 do
+  begin
+    Route := TRoute(FRoutes[I]);
+    Req.RouteParams.Clear;
+    if Route.Match(Req.Path, Req.RouteParams) then
+    begin
+      if Route.Method = Req.Method then
+      begin
+        Route.Handler(Req, Res);
+        Exit;
+      end;
+      PathMatched := True;
+      if Pos(Route.Method, Allow) = 0 then
+      begin
+        if Allow <> '' then Allow := Allow + ', ';
+        Allow := Allow + Route.Method;
+      end;
+    end;
+  end;
+
+  if PathMatched then
+  begin
+    Res.SetHeader('Allow', Allow);
+    Res.Error(405, 'Method not allowed');
+  end
+  else
+    Res.Error(404, 'Route not found');
+end;
+
+end.
