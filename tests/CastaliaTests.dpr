@@ -22,6 +22,7 @@ uses
   TestCastaliaRouter in 'TestCastaliaRouter.pas',
   TestCastaliaHttp in 'TestCastaliaHttp.pas',
   TestUsersApi in 'TestUsersApi.pas',
+  TestGlassBead in 'TestGlassBead.pas',
   TestTodoApp in 'TestTodoApp.pas',
   TodoStore in '..\examples\castalia-todo-app\TodoStore.pas',
   TodoController in '..\examples\castalia-todo-app\TodoController.pas',

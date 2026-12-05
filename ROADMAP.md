@@ -46,13 +46,13 @@
 - [ ] **Exit:** a small REST API works end-to-end with auth middleware
 
 ## Phase 3: Glass Bead (templating)
-- [ ] **Lexer, parser, AST, then an interpreter**, with no runtime Pascal compilation
-- [ ] Blade-like syntax: `{{ escaped }}`, `{!! raw !!}`, `@if/@else`, `@foreach`, `@extends/@section/@yield`, `@include`, comments
-- [ ] Value model based on `Variant` (available in D7) plus object/property access through published RTTI
-- [ ] Auto-escaping by default, with filters (`|upper`, `|date`, ...)
+- [x] **Lexer, parser, AST, then an interpreter**, with no runtime Pascal compilation (`CastaliaGlassBead`, `docs/glassbead.md`)
+- [ ] Blade-like syntax: `{{ escaped }}`, `{!! raw !!}`, `@if/@else`, `@foreach`, `@extends/@section/@yield`, `@include`, comments (done: `{{ }}`, `{!! !!}`, `@if`/`@elseif`/`@else`, `@foreach`/`@empty`, comments; missing: `@extends`/`@section`/`@yield`, `@include`)
+- [x] Value model based on `Variant` (available in D7) plus object/property access through published RTTI
+- [x] Auto-escaping by default, with filters (`upper`, `lower`, `trim`, `length`, `default`; more such as `date` can be added)
 - [ ] Compiled-template cache on disk, invalidated by file time
 - [ ] Custom directives registered by plugins
-- [ ] Error messages with template file and line number
+- [x] Error messages with template file and line number
 - [ ] **Exit:** layouts, partials, and loops render correctly, with a benchmark baseline
 - *Later option:* have Magister compile templates to `.pas` units for maximum speed
 

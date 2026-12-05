@@ -10,6 +10,7 @@ actually built.
 | [Router and middleware](router.md) | `CastaliaRouter` | verbs, `:param` paths, groups, the middleware pipeline |
 | [Cookies and sessions](sessions.md) | `CastaliaCookies`, `CastaliaSession`, `CastaliaCrypto` | signed cookies, memory/file session stores, flash messages, session middleware |
 | [Authentication and CSRF](auth.md) | `CastaliaPassword`, `CastaliaCsrf`, `CastaliaAuth` | PBKDF2 password hashes, login/logout, protected paths, login throttle, CSRF tokens |
+| [Glass Bead templates](glassbead.md) | `CastaliaGlassBead` | `{{ }}` output, `@if`/`@foreach`, filters, auto-escaping, data values, errors with line numbers (first slice) |
 | [Validation](validation.md) | `CastaliaValidation` | rule strings (`required|email|max:100`), error messages, `Validate` in controllers |
 | [Controllers](controllers.md) | `CastaliaController`, `CastaliaBinder` | published-method actions, route parameter binding, allowlisted body binding |
 | [Static files](static.md) | `CastaliaStatic` | serving a folder: MIME types, ETag/304, path-traversal protection |
