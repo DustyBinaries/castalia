@@ -13,6 +13,7 @@ objects.
 | `Body` | request body as a `TCString` (UTF-8 decoded, see [Strings](strings.md)); read once, lazily |
 | `Header(Name)` | request header value, `''` if absent |
 | `Query(Name, Default)` | a parameter as parsed by Indy; `Default` when absent **or empty** |
+| `Form(Name, Default)` | a field of an `application/x-www-form-urlencoded` body (`%XX` and `+` decoded); first occurrence wins, names are case-sensitive; `Default` when absent or the body is another content type (a present-but-empty field is `''`) |
 | `Route(Name)` / `RouteParams` | captured `:param` values from the matched route |
 | `Cookie(Name, Default)`, `SignedCookie(Name, Key, Value)` | cookies sent by the client, see [Cookies and sessions](sessions.md) |
 | `Session` | the request's session object (owned by the request), see [Cookies and sessions](sessions.md) |
@@ -45,6 +46,7 @@ Defaults: status 200, content type `application/json; charset=utf-8`, empty body
 | `Json(Status, JsonText)` | sets status, JSON content type and the body to `JsonText` (already-serialized JSON) |
 | `Error(Status, Message)` | `Json(Status, '{"error":"<escaped message>"}')` |
 | `NoContent` | status 204, empty body |
+| `Redirect(Location, Status = 303)` | a 3xx with a `Location` header and no body. 303 turns a POST into a GET of the target, which is what a form handler wants. CR/LF in the location raise. It does **not** check the target is on this site: never pass a user-supplied URL (see `TCastaliaAuth.IntendedUrl`) |
 | `SendFile(FileName, ContentType)` | streams a file from disk as the body (status 200). See below |
 | `Header(Name)` | reads back a header set with `SetHeader` (`''` if absent) |
 | `SetHeader(Name, Value)` | sets a response header; setting the same name again replaces it (CR/LF in name or value raises) |
@@ -129,7 +131,7 @@ it outside development.
 
 ## Not built yet
 
-Form and multipart bodies, cookies, uploads, redirects, gzip, `Range` requests, 404/500 HTML pages, TLS and Windows Service hosting (roadmap phase
+Multipart bodies and uploads, gzip, `Range` requests, 404/500 HTML pages, TLS and Windows Service hosting (roadmap phase
 2). For TLS and static files the roadmap recommends running behind nginx or
 Caddy.
 

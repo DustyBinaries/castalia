@@ -49,6 +49,7 @@ type
     FRouteName: TCString;
     FCookies: TStringList;
     FSession: TCastaliaSessionBase;
+    FFormNames, FFormValues: TStringList;
     function GetMethod: TCString;
     function GetPath: TCString;
     function GetBody: TCString;
@@ -67,6 +68,10 @@ type
     { A cookie written by SetSignedCookie with the same key. False when absent,
       altered, or signed with another key; AValue is then ''. }
     function SignedCookie(const AName, AKey: TCString; out AValue: TCString): Boolean;
+    { A field of an application/x-www-form-urlencoded body (percent- and '+'-decoded),
+      ADefault if absent or the body is some other content type. The first occurrence
+      of a name wins; names are case-sensitive. }
+    function Form(const AName: TCString; const ADefault: TCString = ''): TCString;
     { The session of this request, nil unless the session middleware ran. The
       request owns it and frees it. }
     property Session: TCastaliaSessionBase read FSession write SetSession;
@@ -117,6 +122,12 @@ type
     procedure Json(AStatus: Integer; const AJson: TCString);
     procedure Error(AStatus: Integer; const AMessage: TCString);
     procedure NoContent;
+    { Sends the client elsewhere. 303 (the default) turns a POST into a GET of the new
+      place, which is what a form handler wants; use 302/307 only when you know why.
+      ALocation is written into a header: CR/LF raise (header injection). It is NOT
+      checked for being on this site, so never pass a user-supplied URL (see
+      TCastaliaAuth.IntendedUrl for a validated one). }
+    procedure Redirect(const ALocation: TCString; AStatus: Integer = 303);
     procedure WriteTo(AInfo: TIdHTTPResponseInfo);
     property Status: Integer read FStatus write FStatus;
     property Body: TCString read FBody write FBody;
@@ -124,10 +135,28 @@ type
     property FilePath: string read FFilePath;
   end;
 
+{ True when APath is APrefix itself or lies below it ('/admin' covers '/admin' and
+  '/admin/users' but not '/administrator'). A prefix of '' or '/' covers every path.
+  Case-sensitive, like the router. }
+function PathIsUnder(const APath, APrefix: TCString): Boolean;
+
 implementation
 
 uses
   CastaliaJson;
+
+function PathIsUnder(const APath, APrefix: TCString): Boolean;
+var
+  Prefix: TCString;
+begin
+  Prefix := APrefix;
+  while (Length(Prefix) > 0) and (Prefix[Length(Prefix)] = '/') do
+    Delete(Prefix, Length(Prefix), 1);
+  if Prefix = '' then
+    Result := True
+  else
+    Result := (APath = Prefix) or (Copy(APath, 1, Length(Prefix) + 1) = Prefix + '/');
+end;
 
 { EHttpError }
 
@@ -165,6 +194,8 @@ end;
 destructor TCastaliaRequest.Destroy;
 begin
   FSession.Free;
+  FFormValues.Free;
+  FFormNames.Free;
   FCookies.Free;
   FHeaders.Free;
   FQuery.Free;
@@ -202,7 +233,11 @@ begin
       SetLength(Raw, FInfo.PostStream.Size);
       FInfo.PostStream.ReadBuffer(Raw[1], Length(Raw));
       FBody := Utf8ToCStr(Raw);
-    end;
+    end
+    else if FInfo.FormParams <> '' then
+      { Indy reads an application/x-www-form-urlencoded body itself, keeps it (still
+        percent-encoded) in FormParams and frees PostStream, so the body lives here }
+      FBody := Utf8ToCStr(TUtf8Bytes(FInfo.FormParams));
   end;
   Result := FBody;
 end;
@@ -238,6 +273,45 @@ begin
   if AValue = FSession then Exit;
   FSession.Free;
   FSession := AValue;
+end;
+
+function TCastaliaRequest.Form(const AName, ADefault: TCString): TCString;
+var
+  I, P, Amp: Integer;
+  Body, Pair: TCString;
+begin
+  if FFormNames = nil then
+  begin
+    FFormNames := TStringList.Create;
+    FFormValues := TStringList.Create;
+    if SameText(Copy(Trim(Header('Content-Type')), 1, 33),
+        'application/x-www-form-urlencoded') then
+    begin
+      Body := GetBody;
+      while Body <> '' do
+      begin
+        Amp := Pos('&', Body);
+        if Amp = 0 then Amp := Length(Body) + 1;
+        Pair := Copy(Body, 1, Amp - 1);
+        Delete(Body, 1, Amp);
+        if Pair = '' then Continue;
+        P := Pos('=', Pair);
+        if P = 0 then P := Length(Pair) + 1;
+        { '+' is a space in form encoding; UrlDecode only handles %XX }
+        FFormNames.Add(UrlDecode(StringReplace(Copy(Pair, 1, P - 1), '+', ' ',
+          [rfReplaceAll])));
+        FFormValues.Add(UrlDecode(StringReplace(Copy(Pair, P + 1, MaxInt), '+', ' ',
+          [rfReplaceAll])));
+      end;
+    end;
+  end;
+  Result := ADefault;
+  for I := 0 to FFormNames.Count - 1 do
+    if FFormNames[I] = AName then                  { exact case; first one wins }
+    begin
+      Result := FFormValues[I];
+      Exit;
+    end;
 end;
 
 function TCastaliaRequest.Cookie(const AName, ADefault: TCString): TCString;
@@ -372,6 +446,16 @@ end;
 procedure TCastaliaResponse.NoContent;
 begin
   FStatus := 204;
+  FBody := '';
+  FFilePath := '';
+end;
+
+procedure TCastaliaResponse.Redirect(const ALocation: TCString; AStatus: Integer);
+begin
+  if (AStatus < 300) or (AStatus > 399) then
+    raise Exception.Create('Redirect needs a 3xx status');
+  SetHeader('Location', ALocation);
+  FStatus := AStatus;
   FBody := '';
   FFilePath := '';
 end;

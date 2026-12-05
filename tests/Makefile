@@ -21,11 +21,11 @@ BUILD     = build
 DCCFLAGS  = -Q -N$(BUILD) -E$(BUILD) -U"$(SRC);$(DUNIT);$(INDY);$(JSON4D)" -I"$(SRC);$(ACBRINC)"
 
 FRAMEWORK = $(SRC)\Castalia.inc $(SRC)\CastaliaHttp.pas $(SRC)\CastaliaJson.pas \
-            $(SRC)\CastaliaRouter.pas $(SRC)\CastaliaStrings.pas $(SRC)\CastaliaConfig.pas $(SRC)\CastaliaContainer.pas $(SRC)\CastaliaStatic.pas $(SRC)\CastaliaRouteConstraints.pas $(SRC)\CastaliaBinder.pas $(SRC)\CastaliaValidation.pas $(SRC)\CastaliaCrypto.pas $(SRC)\CastaliaCookies.pas $(SRC)\CastaliaSession.pas $(SRC)\CastaliaController.pas
+            $(SRC)\CastaliaRouter.pas $(SRC)\CastaliaStrings.pas $(SRC)\CastaliaConfig.pas $(SRC)\CastaliaContainer.pas $(SRC)\CastaliaStatic.pas $(SRC)\CastaliaRouteConstraints.pas $(SRC)\CastaliaBinder.pas $(SRC)\CastaliaValidation.pas $(SRC)\CastaliaCrypto.pas $(SRC)\CastaliaCookies.pas $(SRC)\CastaliaSession.pas $(SRC)\CastaliaPassword.pas $(SRC)\CastaliaCsrf.pas $(SRC)\CastaliaAuth.pas $(SRC)\CastaliaController.pas
 
 all: $(BUILD)\CastaliaTests.exe
 
-$(BUILD)\CastaliaTests.exe: CastaliaTests.dpr TestCastaliaSession.pas TestCastaliaValidation.pas TestCastaliaRouteFeatures.pas TestCastaliaController.pas TestCastaliaStatic.pas TestTodoApp.pas $(TODO)\TodoStore.pas $(TODO)\TodoController.pas TestCastaliaApp.pas TestCastaliaContainer.pas TestCastaliaConfig.pas TestCastaliaStrings.pas TestCastaliaJson.pas TestCastaliaRouter.pas TestCastaliaHttp.pas TestUsersApi.pas $(EXAMPLE)\UserController.pas $(EXAMPLE)\ApiKeyGuard.pas $(FRAMEWORK)
+$(BUILD)\CastaliaTests.exe: CastaliaTests.dpr TestCastaliaAuth.pas TestCastaliaSession.pas TestCastaliaValidation.pas TestCastaliaRouteFeatures.pas TestCastaliaController.pas TestCastaliaStatic.pas TestTodoApp.pas $(TODO)\TodoStore.pas $(TODO)\TodoController.pas $(TODO)\TodoAuth.pas TestCastaliaApp.pas TestCastaliaContainer.pas TestCastaliaConfig.pas TestCastaliaStrings.pas TestCastaliaJson.pas TestCastaliaRouter.pas TestCastaliaHttp.pas TestUsersApi.pas $(EXAMPLE)\UserController.pas $(EXAMPLE)\ApiKeyGuard.pas $(FRAMEWORK)
 	@if not exist $(BUILD)\nul mkdir $(BUILD)
 	$(DCC) $(DCCFLAGS) CastaliaTests.dpr
 

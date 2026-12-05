@@ -75,9 +75,9 @@
 ## Phase 6: Application services
 - [x] Sessions (memory/file stores done, DB store arrives with the data layer), cookies with signing; see `docs/sessions.md`
 - [x] Validation (rule strings like `required|email|min:3`, error bags; see `docs/validation.md`)
-- [ ] Authentication and CSRF protection
+- [x] Authentication and CSRF protection (password hashing, login/logout, path guard, login throttle, CSRF tokens; see `docs/auth.md`)
 - [ ] Cache interface, events/listeners, mail (`TIdSMTP`), scheduler, simple job queue
-- [ ] **Exit:** a login-protected CRUD app with forms works without extra libraries
+- [x] **Exit:** a login-protected CRUD app with forms works without extra libraries (`examples/castalia-todo-app`)
 
 ## Phase 7: Muses (plugins)
 Two tiers, shipped in this order:

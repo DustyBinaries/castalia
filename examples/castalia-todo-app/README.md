@@ -26,6 +26,8 @@ current directory.
 | todo file | `[todos]` `file=todos.json` | `CASTALIA_TODOS_FILE` | `todos.json` |
 | session folder | `[session]` `dir=sessions` | `CASTALIA_SESSION_DIR` | `sessions` |
 | session signing key | `[app]` `key=...` | `CASTALIA_APP_KEY` | built-in dev key (warns) |
+| login user | `[auth]` `user=admin` | `CASTALIA_AUTH_USER` | `admin` |
+| login password | `[auth]` `password=...` | `CASTALIA_AUTH_PASSWORD` | random, printed at startup |
 
 ## API
 
@@ -53,7 +55,13 @@ curl localhost:8081/api/todos?done=true
 curl -X DELETE localhost:8081/api/todos/1
 ```
 
-There is no authentication. Anyone who can reach the port can change the list.
+## Login
+
+The whole site is behind a login (`TodoAuth.pas`): sessions, then CSRF, then `Auth.Protect('/')`. Browsers are redirected to `/login`; API clients without `Accept: text/html` get 401 JSON. Writes (`POST`/`PATCH`/`DELETE`, including `/logout`) need the `X-CSRF-Token` header, which the page reads from `GET /api/csrf`. The single user comes from `[auth]` `user=` and `password=` (`CASTALIA_AUTH_USER`, `CASTALIA_AUTH_PASSWORD`); with no password set, a random one is generated and printed at startup. Failed logins are throttled (5 per 15 minutes per user).
+
+    curl -c jar -b jar localhost:8081/login                  # find the hidden _token in the form
+    curl -c jar -b jar -d "_token=...&user=admin&password=..." localhost:8081/login
+    curl -c jar -b jar localhost:8081/api/csrf               # token for writes
 
 ## How it fits together
 
@@ -62,6 +70,7 @@ There is no authentication. Anyone who can reach the port can change the list.
 | `CastaliaTodoApp.dpr` | loads config, registers `ITodoStore` as a **singleton** in `App.Container`, registers routes, starts the server |
 | `TodoStore.pas` | `ITodoStore` and `TJsonFileTodoStore`, which keeps the list in memory and rewrites the file after each change |
 | `TodoController.pas` | a `TCastaliaController`: published methods `Index`, `Show`, `Store`, `Update`, `Delete` are the actions, registered by `Router.Resource('/api/todos', TTodoController)`; the published `Id` property is filled from `:id`; the store comes from `Require(ITodoStore, ...)` |
+| `TodoAuth.pas` | `TTodoAuth`: installs the session/CSRF/auth middleware in order and the `/login`, `/logout`, `/api/csrf` routes |
 | `public/index.html` | the web page (plain HTML plus `fetch`), served by `CastaliaStatic` |
 
 Things worth copying:

@@ -22,7 +22,7 @@ FRAMEWORK = $(SRC)\Castalia.inc $(SRC)\CastaliaStrings.pas $(SRC)\CastaliaJson.p
 
 all: $(BUILD)\CastaliaTodoApp.exe
 
-$(BUILD)\CastaliaTodoApp.exe: CastaliaTodoApp.dpr TodoStore.pas TodoController.pas $(FRAMEWORK)
+$(BUILD)\CastaliaTodoApp.exe: CastaliaTodoApp.dpr TodoStore.pas TodoController.pas TodoAuth.pas $(FRAMEWORK)
 	@if not exist $(BUILD)\nul mkdir $(BUILD)
 	$(DCC) $(DCCFLAGS) CastaliaTodoApp.dpr
 

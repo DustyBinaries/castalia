@@ -388,7 +388,7 @@ begin
   inherited Create;
   if AIdleSeconds <= 0 then AIdleSeconds := 7200;
   FIdleSeconds := AIdleSeconds;
-  FDir := IncludeTrailingPathDelimiter(CStrToFileName(ADirectory));
+  FDir := IncludeTrailingPathDelimiter(ExpandFileName(CStrToFileName(ADirectory)));   { D7 ForceDirectories raises on a bare relative name }
   FLock := TCriticalSection.Create;
   if not ForceDirectories(FDir) then
     raise ESessionError.Create('Cannot create the session folder "' + FDir + '"');

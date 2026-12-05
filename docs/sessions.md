@@ -94,13 +94,14 @@ digits) before they reach a store or a file name.
 - Read the key from configuration (`CASTALIA_APP_KEY`); the todo example warns when it
   runs with its built-in development key.
 - Set `Sessions.CookieOptions.Secure := True` once you serve https.
-- Sessions do not make a request trustworthy by themselves: authentication and CSRF
-  protection (next in phase 6) are built on top of them.
+- Sessions do not make a request trustworthy by themselves: see
+  [Authentication and CSRF](auth.md), which are built on top of them.
 
 ## Helpers in `CastaliaCrypto`
 
 `Sha256Hex/Raw`, `HmacSha256Hex/Raw`, `ToHex`, `SecureEquals` (constant-time compare),
 `RandomBytes/RandomHex` (Windows `RtlGenRandom`; raises if the OS cannot supply random
 bytes, never falls back to `Random`). They are checked against the NIST and RFC 4231
-test vectors. They are for signing and tokens, not for password storage (that needs a
-slow, salted hash, which comes with authentication).
+test vectors. They are for signing and tokens. Passwords are stored with
+[`CastaliaPassword`](auth.md#passwords-castaliapassword) (salted PBKDF2, built on
+`Pbkdf2Sha256` here).

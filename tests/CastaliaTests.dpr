@@ -10,6 +10,7 @@ uses
   TextTestRunner,
   TestCastaliaStrings in 'TestCastaliaStrings.pas',
   TestCastaliaSession in 'TestCastaliaSession.pas',
+  TestCastaliaAuth in 'TestCastaliaAuth.pas',
   TestCastaliaValidation in 'TestCastaliaValidation.pas',
   TestCastaliaController in 'TestCastaliaController.pas',
   TestCastaliaRouteFeatures in 'TestCastaliaRouteFeatures.pas',
@@ -24,6 +25,7 @@ uses
   TestTodoApp in 'TestTodoApp.pas',
   TodoStore in '..\examples\castalia-todo-app\TodoStore.pas',
   TodoController in '..\examples\castalia-todo-app\TodoController.pas',
+  TodoAuth in '..\examples\castalia-todo-app\TodoAuth.pas',
   UserController in '..\examples\castalia-users-api\UserController.pas',
   ApiKeyGuard in '..\examples\castalia-users-api\ApiKeyGuard.pas';
 

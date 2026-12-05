@@ -5,9 +5,9 @@ unit TestTodoApp;
 interface
 
 uses
-  Windows, Classes, SysUtils, TestFramework,
+  Windows, Classes, SysUtils, Contnrs, TestFramework,
   CastaliaStrings, CastaliaContainer, CastaliaHttp, CastaliaApp, CastaliaStatic,
-  TodoStore, TodoController;
+  CastaliaSession, CastaliaPassword, CastaliaAuth, TodoStore, TodoController, TodoAuth;
 
 type
   TTestTodoStore = class(TTestCase)
@@ -55,6 +55,41 @@ type
     procedure BadFilterIs400;
     procedure ShippedPageIsServedFromPublicFolder;
     procedure DataSurvivesAppRestart;
+  end;
+
+  { The todo app as the .dpr wires it (sessions, csrf, login, static page), driven by a
+    simulated browser that keeps the session cookie. }
+  TTestTodoLogin = class(TTestCase)
+  private
+    FApp: TCastaliaApp;
+    FFile: string;
+    FStore: ITodoStore;
+    FSessions: TSessionManager;
+    FLogin: TTodoAuth;
+    FStatic: TCastaliaStaticFiles;
+    FResponses: TObjectList;
+    FJar: string;
+    FSavedIterations: Integer;
+    function Send(const AMethod, APath, ABody, AHeaders: string): TCastaliaResponse;
+    function Page(const APath: string): TCastaliaResponse;
+    function Api(const AMethod, APath, ABody, AToken: string): TCastaliaResponse;
+    function FormToken: string;
+    function ApiToken: string;
+    function SignIn(const AUser, APassword: string): TCastaliaResponse;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure AnonymousApiCallIs401;
+    procedure AnonymousBrowserIsSentToTheLoginPage;
+    procedure LoginFormCarriesAToken;
+    procedure WrongPasswordAndUnknownUserLookAlike;
+    procedure LoginWithoutTokenIsForbidden;
+    procedure SignedInUserGetsThePageAndTheApi;
+    procedure WritesNeedTheCsrfHeader;
+    procedure IntendedPageIsRememberedThroughLogin;
+    procedure LogoutEndsTheSession;
+    procedure LoginIsThrottled;
   end;
 
 implementation
@@ -546,8 +581,259 @@ begin
   CheckEquals('persist me', Second.All[0].Title);
 end;
 
+
+{ TTestTodoLogin }
+
+const
+  LoginUser = 'ana';
+  LoginPassword = 'correct horse';
+  HtmlAccept = 'Accept=text/html';
+  FormHeader = 'Content-Type=application/x-www-form-urlencoded';
+
+procedure TTestTodoLogin.SetUp;
+var
+  Users: TMemoryUserProvider;
+begin
+  FSavedIterations := PasswordIterations;
+  PasswordIterations := 1000;                 { fast hashes: the cost is not under test }
+  FResponses := TObjectList.Create(True);
+  FJar := '';
+  FFile := TempFile('castalia_todo_login_test.json');
+  DeleteFile(FFile);
+  FStore := TJsonFileTodoStore.Create(FFile);
+  FSessions := TSessionManager.Create(TMemorySessionStore.Create(60),
+    'test-key-test-key-test-key-1234');
+  Users := TMemoryUserProvider.Create;
+  FLogin := TTodoAuth.Create(Users);
+  Users.Add(LoginUser, '1', LoginPassword);
+  FApp := TCastaliaApp.Create(0);
+  FApp.Container.AddInstance(ITodoStore, FStore);
+  FLogin.Install(FApp, FSessions);
+  FApp.Router.Resource('/api/todos', TTodoController, 'todos', 'int:1..');
+  FStatic := TCastaliaStaticFiles.Create(
+    ExtractFilePath(ParamStr(0)) + '..\..\examples\castalia-todo-app\public');
+  FStatic.Mount(FApp.Router, '');
+end;
+
+procedure TTestTodoLogin.TearDown;
+begin
+  FApp.Free;
+  FStatic.Free;
+  FLogin.Free;
+  FSessions.Free;
+  FResponses.Free;
+  FStore := nil;
+  DeleteFile(FFile);
+  DeleteFile(FFile + '.tmp');
+  PasswordIterations := FSavedIterations;
+end;
+
+function TTestTodoLogin.Send(const AMethod, APath, ABody, AHeaders: string): TCastaliaResponse;
+var
+  Req: TCastaliaRequest;
+  Headers: string;
+  Cookies: TStringList;
+  I, P: Integer;
+  V: string;
+begin
+  Headers := AHeaders;
+  if FJar <> '' then
+  begin
+    if Headers <> '' then Headers := Headers + '|';
+    Headers := Headers + 'Cookie=' + FSessions.CookieName + '=' + UrlEncode(FJar);
+  end;
+  Req := TCastaliaRequest.Create(AMethod, APath, ABody, Headers, '');
+  Result := TCastaliaResponse.Create;
+  FResponses.Add(Result);
+  try
+    FApp.Handle(Req, Result);
+  finally
+    Req.Free;
+  end;
+  Cookies := TStringList.Create;
+  try
+    Result.HeaderAll('Set-Cookie', Cookies);
+    for I := 0 to Cookies.Count - 1 do
+      if Pos(FSessions.CookieName + '=', Cookies[I]) = 1 then
+        if Pos('Max-Age=0', Cookies[I]) > 0 then
+          FJar := ''
+        else
+        begin
+          V := Copy(Cookies[I], Pos('=', Cookies[I]) + 1, MaxInt);
+          P := Pos(';', V);
+          if P > 0 then V := Copy(V, 1, P - 1);
+          FJar := UrlDecode(V);
+        end;
+  finally
+    Cookies.Free;
+  end;
+end;
+
+function TTestTodoLogin.Page(const APath: string): TCastaliaResponse;
+begin
+  Result := Send('GET', APath, '', HtmlAccept);
+end;
+
+function TTestTodoLogin.Api(const AMethod, APath, ABody, AToken: string): TCastaliaResponse;
+var
+  H: string;
+begin
+  H := 'Content-Type=application/json';
+  if AToken <> '' then H := H + '|X-CSRF-Token=' + AToken;
+  Result := Send(AMethod, APath, ABody, H);
+end;
+
+function TTestTodoLogin.FormToken: string;
+const
+  Marker = 'name="_token" value="';
+var
+  R: TCastaliaResponse;
+  P, E: Integer;
+begin
+  R := Page('/login');
+  P := Pos(Marker, R.Body);
+  Check(P > 0, 'login form has the hidden _token field');
+  P := P + Length(Marker);
+  E := P;
+  while (E <= Length(R.Body)) and (R.Body[E] <> '"') do Inc(E);
+  Result := Copy(R.Body, P, E - P);
+end;
+
+function TTestTodoLogin.ApiToken: string;
+const
+  Marker = '"token":"';
+var
+  R: TCastaliaResponse;
+  P, E: Integer;
+begin
+  R := Send('GET', '/api/csrf', '', '');
+  CheckEquals(200, R.Status, '/api/csrf');
+  P := Pos(Marker, R.Body) + Length(Marker);
+  E := P;
+  while (E <= Length(R.Body)) and (R.Body[E] <> '"') do Inc(E);
+  Result := Copy(R.Body, P, E - P);
+end;
+
+function TTestTodoLogin.SignIn(const AUser, APassword: string): TCastaliaResponse;
+begin
+  Result := Send('POST', '/login',
+    '_token=' + FormToken + '&user=' + UrlEncode(AUser) + '&password=' + UrlEncode(APassword),
+    FormHeader + '|' + HtmlAccept);
+end;
+
+procedure TTestTodoLogin.AnonymousApiCallIs401;
+begin
+  CheckEquals(401, Send('GET', '/api/todos', '', '').Status);
+  CheckEquals(401, Send('GET', '/api/csrf', '', '').Status, 'even the token needs a login');
+end;
+
+procedure TTestTodoLogin.AnonymousBrowserIsSentToTheLoginPage;
+var
+  R: TCastaliaResponse;
+begin
+  R := Page('/');
+  CheckEquals(303, R.Status);
+  CheckEquals('/login', R.Header('Location'));
+  CheckEquals(401, Send('GET', '/index.html', '', '').Status, 'no Accept: JSON 401, no file');
+end;
+
+procedure TTestTodoLogin.LoginFormCarriesAToken;
+var
+  R: TCastaliaResponse;
+begin
+  R := Page('/login');
+  CheckEquals(200, R.Status);
+  CheckEquals('text/html; charset=utf-8', R.ContentType);
+  Check(Pos('name="password" type="password"', R.Body) > 0);
+  CheckEquals(64, Length(FormToken), 'token is 32 random bytes in hex');
+end;
+
+procedure TTestTodoLogin.WrongPasswordAndUnknownUserLookAlike;
+var
+  Wrong, Unknown: TCastaliaResponse;
+begin
+  Wrong := SignIn(LoginUser, 'nope');
+  Unknown := SignIn('nobody', 'nope');
+  CheckEquals(401, Wrong.Status);
+  CheckEquals(401, Unknown.Status);
+  Check(Pos('Wrong user or password.', Wrong.Body) > 0);
+  Check(Pos('Wrong user or password.', Unknown.Body) > 0);
+  CheckEquals(401, Send('GET', '/api/todos', '', '').Status, 'still signed out');
+end;
+
+procedure TTestTodoLogin.LoginWithoutTokenIsForbidden;
+begin
+  Page('/login');
+  CheckEquals(403, Send('POST', '/login',
+    'user=' + LoginUser + '&password=' + UrlEncode(LoginPassword), FormHeader).Status,
+    'login CSRF');
+end;
+
+procedure TTestTodoLogin.SignedInUserGetsThePageAndTheApi;
+var
+  R: TCastaliaResponse;
+begin
+  R := SignIn(LoginUser, LoginPassword);
+  CheckEquals(303, R.Status);
+  CheckEquals('/', R.Header('Location'));
+  CheckEquals(200, Page('/').Status, 'the page');
+  CheckEquals(200, Send('GET', '/api/todos', '', '').Status, 'the API');
+  CheckEquals(303, Page('/login').Status, 'the login form sends a signed-in user home');
+end;
+
+procedure TTestTodoLogin.WritesNeedTheCsrfHeader;
+var
+  Token: string;
+begin
+  SignIn(LoginUser, LoginPassword);
+  Token := ApiToken;
+  CheckEquals(403, Api('POST', '/api/todos', '{"title":"a"}', '').Status, 'no header');
+  CheckEquals(403, Api('POST', '/api/todos', '{"title":"a"}', 'wrong').Status, 'wrong header');
+  CheckEquals(0, Length(FStore.All), 'nothing was written');
+  CheckEquals(201, Api('POST', '/api/todos', '{"title":"a"}', Token).Status);
+  CheckEquals(200, Api('PATCH', '/api/todos/1', '{"done":true}', Token).Status);
+  CheckEquals(204, Api('DELETE', '/api/todos/1', '', Token).Status);
+end;
+
+procedure TTestTodoLogin.IntendedPageIsRememberedThroughLogin;
+var
+  R: TCastaliaResponse;
+begin
+  CheckEquals(303, Page('/index.html').Status);
+  R := SignIn(LoginUser, LoginPassword);
+  CheckEquals('/index.html', R.Header('Location'));
+end;
+
+procedure TTestTodoLogin.LogoutEndsTheSession;
+var
+  Token, OldJar: string;
+begin
+  SignIn(LoginUser, LoginPassword);
+  Token := ApiToken;
+  OldJar := FJar;
+  CheckEquals(403, Api('POST', '/logout', '', '').Status, 'logout is CSRF protected too');
+  CheckEquals(204, Api('POST', '/logout', '', Token).Status);
+  CheckEquals(401, Send('GET', '/api/todos', '', '').Status, 'cookie removed');
+  FJar := OldJar;                              { replay the old cookie }
+  CheckEquals(401, Send('GET', '/api/todos', '', '').Status, 'old session is dead on the server');
+end;
+
+procedure TTestTodoLogin.LoginIsThrottled;
+var
+  I: Integer;
+  R: TCastaliaResponse;
+begin
+  for I := 1 to FLogin.Auth.Throttle.MaxAttempts do
+    CheckEquals(401, SignIn(LoginUser, 'wrong' + IntToStr(I)).Status);
+  R := SignIn(LoginUser, LoginPassword);       { right password, but the login is locked }
+  CheckEquals(429, R.Status);
+  CheckEquals(401, Send('GET', '/api/todos', '', '').Status);
+end;
+
+
 initialization
   RegisterTest(TTestTodoStore.Suite);
   RegisterTest(TTestTodoApi.Suite);
+  RegisterTest(TTestTodoLogin.Suite);
 
 end.

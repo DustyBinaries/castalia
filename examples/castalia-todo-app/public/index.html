@@ -12,7 +12,7 @@
   li.done span { text-decoration: line-through; opacity: .55; }
   #err { color: #b00020; min-height: 1.2em; }
 </style>
-<h1>TODO</h1>
+<h1>TODO <button id="logout" type="button" style="float:right;font-size:.8rem">Sign out</button></h1>
 <form id="add">
   <input type="text" id="title" placeholder="What needs doing?" maxlength="200" required autofocus>
   <button>Add</button>
@@ -24,12 +24,21 @@ const API = "/api/todos";
 const list = document.getElementById("list");
 const err = document.getElementById("err");
 
+let csrf = null;
+async function csrfToken() {
+  if (csrf === null) csrf = (await (await fetch("/api/csrf")).json()).token;
+  return csrf;
+}
+
 async function call(method, url, body) {
+  const headers = { "Content-Type": "application/json" };
+  if (method !== "GET") headers["X-CSRF-Token"] = await csrfToken();   // the cookie alone is not enough
   const res = await fetch(url, {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body)
   });
+  if (res.status === 401) { location.href = "/login"; throw new Error("Signed out"); }
   if (res.status === 204) return null;
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -70,6 +79,10 @@ document.getElementById("add").onsubmit = ev => {
   ev.preventDefault();
   const input = document.getElementById("title");
   run(async () => { await call("POST", API, { title: input.value }); input.value = ""; });
+};
+document.getElementById("logout").onclick = async () => {
+  await call("POST", "/logout");
+  location.href = "/login";
 };
 run(async () => {});
 </script>
