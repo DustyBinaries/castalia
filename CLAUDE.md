@@ -13,7 +13,7 @@ No build system, test suite, or linter exists yet. Compile with Delphi's command
     cd examples/castalia-users-api
     dcc32 CastaliaUsersApi.dpr
 
-The example serves on port 8080; the API key comes from env `CASTALIA_API_KEY` (default `dev-key`). The `.dpr` pulls framework units via relative paths (`..\src\*.pas`). Roadmap plans DUnit tests and multi-compiler CI (D7, D2007, D2010, modern) — none present yet.
+The example serves on port 8080; the API key comes from env `CASTALIA_API_KEY` (default `dev-key`). The `.dpr` pulls framework units via relative paths (`..\..\src\*.pas`). Roadmap plans DUnit tests and multi-compiler CI (D7, D2007, D2010, modern) — none present yet.
 
 ## Architecture
 
@@ -21,7 +21,7 @@ The example serves on port 8080; the API key comes from env `CASTALIA_API_KEY` (
 - `CastaliaApp` — `TCastaliaApp` wraps `TIdHTTPServer`; `OnCommandGet` and `OnCommandOther` (PUT/DELETE/PATCH/OPTIONS) both route to `HandleCommand`, which adapts Indy objects into `TCastaliaRequest`/`TCastaliaResponse` and dispatches to the router. Ships built-in `CorsMiddleware`, `LogMiddleware`, and `Health` handler.
 - `CastaliaHttp` — framework's own request/response types; Indy is meant to stay isolated behind these so the server layer can be swapped.
 - `CastaliaRouter` — verbs, `:param` path segments, groups/prefixes, and a middleware pipeline. Middleware order is registration order; a middleware stops the pipeline by setting `Proceed := False` after writing a response (e.g. CORS must precede auth so preflight skips the key check).
-- `CastaliaJson` — small flat-object JSON parser/writer (no nested objects/arrays yet). **Rule:** all JSON reading/writing must use json4delphi from `%COMPONENTES%\ACBr\Fontes\Terceiros\json4delphi\src` (add to the search path); don't extend the home-grown parser — migrate it to a wrapper over json4delphi.
+- `CastaliaJson` — thin layer over json4delphi (`Jsons` unit from `%COMPONENTES%\ACBr\Fontes\Terceiros\json4delphi\src`; also put the folder holding `ACBr.inc`, e.g. `%COMPONENTES%\ACBr\Fontes\ACBrComum`, on the include path). Exposes `JsonStr` (UTF-8 to escaped literal) and `JsonParseFlat` (flat object to `Name=Value`; rejects nested values). **Rule:** all JSON reading/writing must go through json4delphi. It escapes and decodes per `Char` (non-ASCII becomes `\u00XX`, and `\uXXXX` decodes via `Chr`), which mangles UTF-8 bytes, so `CastaliaJson` converts UTF-8 and `\uXXXX` itself at the edges; keep that when extending it.
 - `examples/castalia-users-api` — reference usage: controllers are plain classes with a `RegisterRoutes(Router)` method; `ApiKeyGuard` is a middleware.
 
 ## Constraints to respect (Delphi 7 subset)

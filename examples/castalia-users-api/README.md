@@ -9,6 +9,7 @@ app/   UserController, ApiKeyGuard                                              
 CastaliaUsersApi.dpr
 ```
 
+Also needs json4delphi (`%COMPONENTES%\ACBr\Fontes\Terceiros\json4delphi\src`) and the folder with `ACBr.inc` (`%COMPONENTES%\ACBr\Fontes\ACBrComum`) on the search/include paths.
 Requires Indy 10 from `%COMPONENTES%\Indy10` (recent revision, so PUT/PATCH/DELETE bodies are read). Build with the IDE, or:
 
     dcc32 CastaliaUsersApi.dpr
@@ -38,6 +39,6 @@ Key comes from env `CASTALIA_API_KEY` (default `dev-key`).
 
 ## Known limits (by design, for now)
 
-- JSON input is a flat-object parser (no nested objects/arrays) until the real JSON DOM exists.
+- JSON input is read through json4delphi, but `JsonParseFlat` still rejects nested objects/arrays; use `Jsons.TJsonObject` directly for richer bodies.
 - Storage is in-memory (lost on restart); swap `TUserController` internals for the data layer.
 - PATCH is routable (`Router.Patch`) but the example doesn't implement it.
