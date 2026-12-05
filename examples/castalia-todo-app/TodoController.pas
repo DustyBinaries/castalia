@@ -35,8 +35,6 @@ type
   private
     FId: Integer;
     function Todos: ITodoStore;
-    { Adds "title=<message>" to AErrors if ATitle is not an acceptable title. }
-    procedure CheckTitle(const ATitle, AEmptyMessage: TCString; AErrors: TStrings);
   published
     property Id: Integer read FId write FId;       { from /api/todos/:id }
     procedure Index;
@@ -47,22 +45,13 @@ type
   end;
 
 const
-  MaxTitleLength = 200;     { bytes on Delphi 7 (TCString holds UTF-8) }
+  MaxTitleLength = 200;     { characters }
 
 implementation
 
 function TTodoController.Todos: ITodoStore;
 begin
   Require(ITodoStore, Result);
-end;
-
-procedure TTodoController.CheckTitle(const ATitle, AEmptyMessage: TCString;
-  AErrors: TStrings);
-begin
-  if ATitle = '' then
-    AErrors.Add('title=' + AEmptyMessage)
-  else if Length(ATitle) > MaxTitleLength then
-    AErrors.Add('title=must be at most ' + IntToStr(MaxTitleLength) + ' characters');
 end;
 
 procedure TTodoController.Index;
@@ -99,25 +88,17 @@ end;
 procedure TTodoController.Store;
 var
   Dto: TTodoInput;
-  Errors: TStringList;
   Item: TTodoItem;
 begin
+  if not Validate('title=required|max:' + IntToStr(MaxTitleLength)) then Exit;
   Dto := TTodoInput.Create;
-  Errors := TStringList.Create;
   try
     { only "title" may come from the body; a stray "done" is ignored on create }
     if not Bind(Dto, 'title') then Exit;
     Dto.Title := Trim(Dto.Title);
-    CheckTitle(Dto.Title, 'is required', Errors);
-    if Errors.Count > 0 then
-    begin
-      Invalid(Errors);
-      Exit;
-    end;
     Item := Todos.Add(Dto.Title);
     Created(UrlFor('todos.show', ['id', Item.Id]), '{"data":' + TodoToJson(Item) + '}');
   finally
-    Errors.Free;
     Dto.Free;
   end;
 end;
@@ -125,35 +106,25 @@ end;
 procedure TTodoController.Update;
 var
   Dto: TTodoInput;
-  Errors: TStringList;
   SetTitle, SetDone: Boolean;
   Item: TTodoItem;
   TodoId: Integer;
 begin
   TodoId := FId;
+  SetTitle := Input.IndexOfName('title') >= 0;        { which fields were sent }
+  SetDone := Input.IndexOfName('done') >= 0;
+  if not (SetTitle or SetDone) then
+    Fail(400, 'Nothing to update: send title and/or done');
+  { a title that is sent must be a real one; "done" is checked by Bind below }
+  if SetTitle and not Validate('title=required|max:' + IntToStr(MaxTitleLength)) then Exit;
   Dto := TTodoInput.Create;
-  Errors := TStringList.Create;
   try
     if not Bind(Dto, 'title,done') then Exit;         { 422 on a bad value }
-    SetTitle := Input.IndexOfName('title') >= 0;      { which fields were sent }
-    SetDone := Input.IndexOfName('done') >= 0;
-    if not (SetTitle or SetDone) then
-      Fail(400, 'Nothing to update: send title and/or done');
-    if SetTitle then
-    begin
-      Dto.Title := Trim(Dto.Title);
-      CheckTitle(Dto.Title, 'must not be empty', Errors);
-      if Errors.Count > 0 then
-      begin
-        Invalid(Errors);
-        Exit;
-      end;
-    end;
+    if SetTitle then Dto.Title := Trim(Dto.Title);
     if not Todos.Update(TodoId, SetTitle, Dto.Title, SetDone, Dto.Done, Item) then
       Fail(404, 'Todo not found');
     Respond(200, '{"data":' + TodoToJson(Item) + '}');
   finally
-    Errors.Free;
     Dto.Free;
   end;
 end;

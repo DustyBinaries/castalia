@@ -184,6 +184,7 @@ own: `SetPropertyFromText`, `BindFields` and `CanBind` in `CastaliaBinder`.
 | `Request`, `Response` | the current request and response |
 | `Param(Name)`, `Query(Name, Default)`, `Header(Name)` | request values |
 | `Input` | the flat JSON body as `Name=Value` |
+| `Validate(Rules)` / `Validate(Validator)` | rule-string validation with 422 on failure, see [Validation](validation.md) |
 | `Bind(Target, Allowed)` | allowlisted binding with 422 on failure |
 | `Respond(Status, Json)`, `Created(Location, Json)`, `NoContent` | write the response |
 | `Fail(Status, Message)` | raise a JSON error (`EHttpError`) |

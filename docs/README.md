@@ -8,6 +8,7 @@ actually built.
 |------|------|----------------|
 | [HTTP layer](http.md) | `CastaliaHttp`, `CastaliaApp` | request/response types, `EHttpError`, the Indy-backed app, built-in middleware |
 | [Router and middleware](router.md) | `CastaliaRouter` | verbs, `:param` paths, groups, the middleware pipeline |
+| [Validation](validation.md) | `CastaliaValidation` | rule strings (`required|email|max:100`), error messages, `Validate` in controllers |
 | [Controllers](controllers.md) | `CastaliaController`, `CastaliaBinder` | published-method actions, route parameter binding, allowlisted body binding |
 | [Static files](static.md) | `CastaliaStatic` | serving a folder: MIME types, ETag/304, path-traversal protection |
 | [JSON](json.md) | `CastaliaJson` | `JsonStr`, `JsonParseFlat`, UTF-8 handling over json4delphi |

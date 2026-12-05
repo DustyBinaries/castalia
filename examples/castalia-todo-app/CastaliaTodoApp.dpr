@@ -20,6 +20,7 @@ uses
   CastaliaRouter in '..\..\src\CastaliaRouter.pas',
   CastaliaStatic in '..\..\src\CastaliaStatic.pas',
   CastaliaBinder in '..\..\src\CastaliaBinder.pas',
+  CastaliaValidation in '..\..\src\CastaliaValidation.pas',
   CastaliaController in '..\..\src\CastaliaController.pas',
   CastaliaApp in '..\..\src\CastaliaApp.pas',
   TodoStore in 'TodoStore.pas',

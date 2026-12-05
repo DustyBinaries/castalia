@@ -38,7 +38,7 @@ current directory.
 
 A todo looks like
 `{"id":1,"title":"Buy milk","done":false,"created_at":"2026-12-03T10:15:00"}`.
-Titles are trimmed, required, and at most 200 characters (bytes on Delphi 7).
+Titles are trimmed, required, and at most 200 characters (validated with `Validate`, see docs/validation.md).
 Validation problems return 422 with `{"error":"Validation failed","fields":{...}}`;
 a body that is not a flat JSON object returns 400.
 

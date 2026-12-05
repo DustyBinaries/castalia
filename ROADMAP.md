@@ -74,7 +74,7 @@
 
 ## Phase 6: Application services
 - [ ] Sessions (memory/file/DB stores), cookies with signing
-- [ ] Validation (rule strings like `required|email|min:3`, error bags)
+- [x] Validation (rule strings like `required|email|min:3`, error bags; see `docs/validation.md`)
 - [ ] Authentication and CSRF protection
 - [ ] Cache interface, events/listeners, mail (`TIdSMTP`), scheduler, simple job queue
 - [ ] **Exit:** a login-protected CRUD app with forms works without extra libraries

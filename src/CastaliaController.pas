@@ -43,7 +43,7 @@ interface
 
 uses
   Classes, SysUtils, TypInfo, CastaliaStrings, CastaliaJson, CastaliaHttp,
-  CastaliaContainer, CastaliaBinder;
+  CastaliaContainer, CastaliaBinder, CastaliaValidation;
 
 type
   EControllerError = class(Exception);
@@ -76,6 +76,13 @@ type
       value it writes a 422 response listing the offending fields and returns
       False: the action should then simply Exit. }
     function Bind(ATarget: TObject; const AAllowed: TCString): Boolean;
+
+    { Validates the JSON body with a rule string such as
+      'title=required|max:200;email=email' (see CastaliaValidation). On failure it
+      writes the 422 response (Invalid) and returns False: the action should Exit.
+      Validate before Bind: the rules see the raw text. }
+    function Validate(const ARules: TCString): Boolean; overload;
+    function Validate(AValidator: TCastaliaValidator): Boolean; overload;
 
     { URL of a named route: UrlFor('todos.show', ['id', 5]). }
     function UrlFor(const AName: TCString; const AParams: array of const): TCString;
@@ -215,6 +222,27 @@ begin
   finally
     Errors.Free;
   end;
+end;
+
+function TCastaliaController.Validate(const ARules: TCString): Boolean;
+var
+  Errors: TStringList;
+begin
+  Errors := TStringList.Create;
+  try
+    Result := ValidateFields(Input, ARules, Errors);
+    if not Result then
+      Invalid(Errors);
+  finally
+    Errors.Free;
+  end;
+end;
+
+function TCastaliaController.Validate(AValidator: TCastaliaValidator): Boolean;
+begin
+  Result := AValidator.Validate(Input);
+  if not Result then
+    Invalid(AValidator.Errors);
 end;
 
 function TCastaliaController.UrlFor(const AName: TCString;
