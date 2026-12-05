@@ -1,0 +1,140 @@
+# Router and middleware (`CastaliaRouter`)
+
+`TCastaliaRouter` maps an HTTP method and path to a handler, and runs a
+middleware pipeline in front of every request. It works on Castalia's own
+request and response types ([HTTP](http.md)), so it can be used and tested
+without a server.
+
+## Handlers and middleware
+
+Both are plain `procedure of object`, so any class can provide them (no
+anonymous methods, to stay Delphi 7 compatible):
+
+```pascal
+TRouteHandler = procedure(Req: TCastaliaRequest; Res: TCastaliaResponse) of object;
+
+TMiddlewareProc = procedure(Req: TCastaliaRequest; Res: TCastaliaResponse;
+  var Proceed: Boolean) of object;
+```
+
+## Registering routes
+
+```pascal
+Router.Get('/api/health', Health);
+Router.Post('/api/users', Store);
+Router.Put('/api/users/:id', Update);
+Router.Patch('/api/users/:id', Patch);
+Router.Delete('/api/users/:id', Remove);
+Router.Add('OPTIONS', '/api/users', Preflight);   // any verb
+```
+
+Verbs are upper-cased on registration. Handlers are matched in registration
+order and the **first** route whose path and method both match wins.
+Registration is not thread-safe: build the routing table at startup, before the
+server starts.
+
+### Path patterns
+
+- A segment starting with `:` captures that segment: `/users/:id` matches
+  `/users/42` and stores `id=42`.
+- Everything else must match exactly (case-sensitive).
+- The number of segments must be equal: `/users/:id` does not match
+  `/users` or `/users/42/posts`.
+- Empty segments are ignored, so leading, trailing and doubled slashes do not
+  matter: `/users/42/` and `//users//42` match `/users/:id`. `/` matches the root.
+- Captured values are read with `Req.Route('id')` (or `Req.RouteParams`). They
+  are the text Indy supplied; the router does no further decoding.
+
+Constraints (`:id` must be numeric), named routes and route caching are planned
+(roadmap phase 3) but not built.
+
+### Groups
+
+`Group` pushes a path prefix and `EndGroup` pops it. Groups nest.
+
+```pascal
+Router.Group('/api');
+try
+  Router.Group('/users');
+  try
+    Router.Get('', Index);          // GET /api/users
+    Router.Get('/:id', Show);       // GET /api/users/:id
+  finally
+    Router.EndGroup;
+  end;
+finally
+  Router.EndGroup;
+end;
+```
+
+The prefix applies only to routes added while the group is open. Middleware is
+not scoped to groups; it is global.
+
+## Dispatch
+
+`Router.Dispatch(Req, Res)` does the following:
+
+1. Runs every middleware in registration order.
+2. If a middleware sets `Proceed := False`, dispatch stops there and the
+   response is left as that middleware wrote it.
+3. Otherwise finds the matching route and calls its handler.
+4. If the path matched a route but not for this method, responds **405** with
+   an `Allow` header listing the methods that do match.
+5. If no route matched, responds **404** (`{"error":"Route not found"}`).
+
+Middleware therefore runs for every request, including ones that end in 404 or
+405.
+
+## Middleware
+
+A middleware inspects or modifies the request and response. To end the request
+early, write a response and set `Proceed := False`:
+
+```pascal
+procedure TApiKeyGuard.Handle(Req: TCastaliaRequest; Res: TCastaliaResponse;
+  var Proceed: Boolean);
+begin
+  if (Req.Method <> 'GET') and (Req.Header('X-API-Key') <> FKey) then
+  begin
+    Res.Error(401, 'Missing or invalid API key');
+    Proceed := False;
+  end;
+end;
+```
+
+**Order matters.** Register middleware in the order it should run. CORS must come
+before authentication so a preflight `OPTIONS` request is answered before the
+key check:
+
+```pascal
+App.Router.Use(App.CorsMiddleware);
+App.Router.Use(App.LogMiddleware);
+App.Router.Use(Guard.Handle);
+```
+
+`TCastaliaApp` ships `CorsMiddleware`, `LogMiddleware` and a `Health` handler
+(see [HTTP](http.md#built-in-middleware-and-handlers)).
+
+## Errors
+
+Raise `EHttpError.Create(Status, Message)` from a handler or middleware to
+produce a JSON error response. `TCastaliaApp.Handle` converts it, and converts
+any other exception into a logged 500. `Router.Dispatch` itself lets exceptions
+propagate, so call it through the app (or catch them yourself) in production.
+
+## Testing a router without a server
+
+```pascal
+Req := TCastaliaRequest.Create('GET', '/api/users/42');
+Res := TCastaliaResponse.Create;
+try
+  Router.Dispatch(Req, Res);
+  CheckEquals(200, Res.Status);
+finally
+  Res.Free;
+  Req.Free;
+end;
+```
+
+`tests/TestCastaliaRouter.pas` covers pattern matching, groups, 404/405 and
+middleware ordering this way.

@@ -6,6 +6,9 @@ actually built.
 
 | Page | Unit | What it covers |
 |------|------|----------------|
+| [HTTP layer](http.md) | `CastaliaHttp`, `CastaliaApp` | request/response types, `EHttpError`, the Indy-backed app, built-in middleware |
+| [Router and middleware](router.md) | `CastaliaRouter` | verbs, `:param` paths, groups, the middleware pipeline |
+| [JSON](json.md) | `CastaliaJson` | `JsonStr`, `JsonParseFlat`, UTF-8 handling over json4delphi |
 | [Strings](strings.md) | `CastaliaStrings` | `TCString`, the UTF-8 convention, edge converters |
 | [Configuration](configuration.md) | `CastaliaConfig` | INI files with environment overrides |
 | [Service container](container.md) | `CastaliaContainer` | GUID-keyed dependency injection, lifetimes, scopes, providers |
