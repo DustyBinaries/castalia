@@ -14,6 +14,7 @@ INDY      = $(INDYROOT)\D7;$(INDYROOT)\Lib\System;$(INDYROOT)\Lib\Core;$(INDYROO
 JSON4D    = $(COMPONENTES)\ACBr\Fontes\Terceiros\json4delphi\src
 ACBRINC   = $(COMPONENTES)\ACBr\Fontes\ACBrComum
 SRC       = ..\src
+EXAMPLE   = ..\examples\castalia-users-api
 BUILD     = build
 
 DCCFLAGS  = -Q -N$(BUILD) -E$(BUILD) -U"$(SRC);$(DUNIT);$(INDY);$(JSON4D)" -I"$(SRC);$(ACBRINC)"
@@ -23,7 +24,7 @@ FRAMEWORK = $(SRC)\Castalia.inc $(SRC)\CastaliaHttp.pas $(SRC)\CastaliaJson.pas 
 
 all: $(BUILD)\CastaliaTests.exe
 
-$(BUILD)\CastaliaTests.exe: CastaliaTests.dpr TestCastaliaJson.pas TestCastaliaRouter.pas TestCastaliaHttp.pas $(FRAMEWORK)
+$(BUILD)\CastaliaTests.exe: CastaliaTests.dpr TestCastaliaJson.pas TestCastaliaRouter.pas TestCastaliaHttp.pas TestUsersApi.pas $(EXAMPLE)\UserController.pas $(EXAMPLE)\ApiKeyGuard.pas $(FRAMEWORK)
 	@if not exist $(BUILD)\nul mkdir $(BUILD)
 	$(DCC) $(DCCFLAGS) CastaliaTests.dpr
 

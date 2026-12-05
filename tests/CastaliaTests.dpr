@@ -10,7 +10,10 @@ uses
   TextTestRunner,
   TestCastaliaJson in 'TestCastaliaJson.pas',
   TestCastaliaRouter in 'TestCastaliaRouter.pas',
-  TestCastaliaHttp in 'TestCastaliaHttp.pas';
+  TestCastaliaHttp in 'TestCastaliaHttp.pas',
+  TestUsersApi in 'TestUsersApi.pas',
+  UserController in '..\examples\castalia-users-api\UserController.pas',
+  ApiKeyGuard in '..\examples\castalia-users-api\ApiKeyGuard.pas';
 
 var
   R: TTestResult;
