@@ -23,11 +23,18 @@ type
     FRouteParams: TStringList;
     FBody: string;
     FBodyLoaded: Boolean;
+    { In-memory mode (no Indy): used by unit tests }
+    FMemory: Boolean;
+    FMethod, FPath: string;
+    FHeaders, FQuery: TStringList;
     function GetMethod: string;
     function GetPath: string;
     function GetBody: string;
   public
-    constructor Create(AInfo: TIdHTTPRequestInfo);
+    constructor Create(AInfo: TIdHTTPRequestInfo); overload;
+    { Builds a request without Indy (for tests). AHeaders/AQuery are Name=Value lines. }
+    constructor Create(const AMethod, APath: string; const ABody: string = '';
+      const AHeaders: string = ''; const AQuery: string = ''); overload;
     destructor Destroy; override;
     function Header(const AName: string): string;
     function Query(const AName: string; const ADefault: string = ''): string;
@@ -79,20 +86,44 @@ begin
   FRouteParams := TStringList.Create;
 end;
 
+constructor TCastaliaRequest.Create(const AMethod, APath, ABody, AHeaders,
+  AQuery: string);
+begin
+  inherited Create;
+  FMemory := True;
+  FMethod := UpperCase(AMethod);
+  FPath := APath;
+  FBody := ABody;
+  FBodyLoaded := True;
+  FRouteParams := TStringList.Create;
+  FHeaders := TStringList.Create;
+  FHeaders.Text := StringReplace(AHeaders, '|', #13#10, [rfReplaceAll]);
+  FQuery := TStringList.Create;
+  FQuery.Text := StringReplace(AQuery, '|', #13#10, [rfReplaceAll]);
+end;
+
 destructor TCastaliaRequest.Destroy;
 begin
+  FHeaders.Free;
+  FQuery.Free;
   FRouteParams.Free;
   inherited Destroy;
 end;
 
 function TCastaliaRequest.GetMethod: string;
 begin
-  Result := UpperCase(FInfo.Command);
+  if FMemory then
+    Result := FMethod
+  else
+    Result := UpperCase(FInfo.Command);
 end;
 
 function TCastaliaRequest.GetPath: string;
 begin
-  Result := FInfo.Document;
+  if FMemory then
+    Result := FPath
+  else
+    Result := FInfo.Document;
 end;
 
 function TCastaliaRequest.GetBody: string;
@@ -112,12 +143,18 @@ end;
 
 function TCastaliaRequest.Header(const AName: string): string;
 begin
-  Result := FInfo.RawHeaders.Values[AName];
+  if FMemory then
+    Result := FHeaders.Values[AName]
+  else
+    Result := FInfo.RawHeaders.Values[AName];
 end;
 
 function TCastaliaRequest.Query(const AName, ADefault: string): string;
 begin
-  Result := FInfo.Params.Values[AName];
+  if FMemory then
+    Result := FQuery.Values[AName]
+  else
+    Result := FInfo.Params.Values[AName];
   if Result = '' then
     Result := ADefault;
 end;

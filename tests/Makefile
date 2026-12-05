@@ -1,0 +1,34 @@
+# Builds and runs the Castalia DUnit suite (Borland MAKE, as shipped with Delphi).
+#
+#   make          build build\CastaliaTests.exe
+#   make test     build, then run it (exit code != 0 on failure)
+#   make clean    remove build output
+#
+# COMPONENTES is read from the environment (see ..\CLAUDE.md).
+# Override DUnit location with: make -DDUNIT=D:\dunit\src
+
+DCC       = dcc32
+DUNIT     = C:\dev\lib\dunit\src
+INDYROOT  = $(COMPONENTES)\Indy10
+INDY      = $(INDYROOT)\D7;$(INDYROOT)\Lib\System;$(INDYROOT)\Lib\Core;$(INDYROOT)\Lib\Protocols
+JSON4D    = $(COMPONENTES)\ACBr\Fontes\Terceiros\json4delphi\src
+ACBRINC   = $(COMPONENTES)\ACBr\Fontes\ACBrComum
+SRC       = ..\src
+BUILD     = build
+
+DCCFLAGS  = -Q -N$(BUILD) -E$(BUILD) -U"$(SRC);$(DUNIT);$(INDY);$(JSON4D)" -I"$(SRC);$(ACBRINC)"
+
+FRAMEWORK = $(SRC)\Castalia.inc $(SRC)\CastaliaHttp.pas $(SRC)\CastaliaJson.pas \
+            $(SRC)\CastaliaRouter.pas
+
+all: $(BUILD)\CastaliaTests.exe
+
+$(BUILD)\CastaliaTests.exe: CastaliaTests.dpr TestCastaliaJson.pas TestCastaliaRouter.pas TestCastaliaHttp.pas $(FRAMEWORK)
+	@if not exist $(BUILD)\nul mkdir $(BUILD)
+	$(DCC) $(DCCFLAGS) CastaliaTests.dpr
+
+test: all
+	$(BUILD)\CastaliaTests.exe
+
+clean:
+	@if exist $(BUILD)\nul rmdir /S /Q $(BUILD)

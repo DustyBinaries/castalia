@@ -4,16 +4,24 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Castalia is a Laravel-inspired web framework for **Delphi 7 and up** (Pascal). `ROADMAP.md` is the design source of truth (phases 0–9, planned components: Glass Bead templating, Magister CLI, Muses plugins, data layer). Only a first slice exists so far: HTTP kernel, router/middleware, JSON helpers, and one example app. Planned-but-unbuilt directories (`tests`, `skeleton`, `glassbead`, `magister`, `muses`) do not exist yet.
+Castalia is a Laravel-inspired web framework for **Delphi 7 and up** (Pascal). `ROADMAP.md` is the design source of truth (phases 0–9, planned components: Glass Bead templating, Magister CLI, Muses plugins, data layer). Only a first slice exists so far: HTTP kernel, router/middleware, JSON helpers, and one example app. Planned-but-unbuilt directories (`skeleton`, `glassbead`, `magister`, `muses`) do not exist yet.
 
 ## Build / run
 
-No build system, test suite, or linter exists yet. Compile with Delphi's command-line compiler from the example directory (requires **Indy 10** from `%COMPONENTES%\Indy10`, a recent revision so PUT/PATCH/DELETE bodies are read; add it to the compiler's unit search path):
+No linter or CI exists yet. Compile with Delphi's command-line compiler from the example directory (requires **Indy 10** from `%COMPONENTES%\Indy10`, a recent revision so PUT/PATCH/DELETE bodies are read; add it to the compiler's unit search path):
 
     cd examples/castalia-users-api
     dcc32 CastaliaUsersApi.dpr
 
-The example serves on port 8080; the API key comes from env `CASTALIA_API_KEY` (default `dev-key`). The `.dpr` pulls framework units via relative paths (`..\..\src\*.pas`). Roadmap plans DUnit tests and multi-compiler CI (D7, D2007, D2010, modern) — none present yet.
+The example serves on port 8080; the API key comes from env `CASTALIA_API_KEY` (default `dev-key`). The `.dpr` pulls framework units via relative paths (`..\..\src\*.pas`). `make` in the example directory uses the Borland make that ships with Delphi (needs `%COMPONENTES%`).
+
+### Tests
+
+DUnit suite in `tests/` (DUnit at `C:\dev\lib\dunit\src`; override with `make -DDUNIT=...`). Run from `tests/`:
+
+    make test
+
+Test units are `tests/Test*.pas`; register new ones in `tests/CastaliaTests.dpr` (`uses`) and the `tests/Makefile` dependency line. The runner exits non-zero on failure. `TCastaliaRequest` has an Indy-free constructor, `Create(Method, Path, Body, Headers, Query)` (headers/query as `Name=Value` lines joined by `|`), so router dispatch, middleware and handlers can be tested without a server. HTTP wiring in `TCastaliaApp` still needs a live Indy server (test it with curl against the example). Multi-compiler CI (D7, D2007, D2010, modern) is still planned, not present.
 
 ## Architecture
 

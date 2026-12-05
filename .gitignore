@@ -2,3 +2,4 @@
 *.exe
 
 /examples/castalia-users-api/build/
+/tests/build/
