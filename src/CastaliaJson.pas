@@ -2,47 +2,28 @@ unit CastaliaJson;
 
 {$I Castalia.inc}
 
+{ Thin layer over json4delphi (unit Jsons).
+  Build requirements: %COMPONENTES%\ACBr\Fontes\Terceiros\json4delphi\src and the
+  directory holding ACBr.inc (Jsons.pas includes it) on the search path.
+
+  Convention: Castalia strings are UTF-8 bytes. json4delphi works per Char and
+  escapes every Char > 127 as \u00XX, so non-ASCII text is converted here at the
+  edges instead of being handed to Jsons.Encode/Decode as-is. }
+
 interface
 
 uses
-  Classes, SysUtils;
+  Classes, SysUtils, Jsons;
 
-// Returns S as a quoted, escaped JSON string literal (UTF-8 bytes pass through).
+// Returns S (UTF-8) as a quoted, escaped JSON string literal.
 function JsonStr(const S: string): string;
 
 // Parses a FLAT JSON object (string/number/true/false/null values) into
-// Name=Value pairs. Nested objects/arrays are rejected (returns False);
-// null becomes ''. Placeholder until the full Castalia JSON DOM lands.
+// Name=Value pairs using json4delphi. Nested objects/arrays or malformed
+// input return False; null becomes ''.
 function JsonParseFlat(const AJson: string; Dest: TStrings): Boolean;
 
 implementation
-
-function JsonStr(const S: string): string;
-var
-  I: Integer;
-  C: Char;
-begin
-  Result := '"';
-  for I := 1 to Length(S) do
-  begin
-    C := S[I];
-    case C of
-      '"':  Result := Result + '\"';
-      '\':  Result := Result + '\\';
-      #8:   Result := Result + '\b';
-      #9:   Result := Result + '\t';
-      #10:  Result := Result + '\n';
-      #12:  Result := Result + '\f';
-      #13:  Result := Result + '\r';
-    else
-      if C < #32 then
-        Result := Result + '\u' + IntToHex(Ord(C), 4)
-      else
-        Result := Result + C;
-    end;
-  end;
-  Result := Result + '"';
-end;
 
 function CodePointToUtf8(CP: Cardinal): string;
 begin
@@ -62,44 +43,17 @@ begin
               Chr(Byte($80 or (CP and $3F)));
 end;
 
-type
-  TFlatParser = class
-  private
-    FSrc: string;
-    FPos: Integer;
-    procedure SkipWs;
-    function Hex4(out Value: Cardinal): Boolean;
-    function ParseString(out S: string): Boolean;
-    function ParseBare(out S: string): Boolean;
-  public
-    constructor Create(const ASrc: string);
-    function Run(Dest: TStrings): Boolean;
-  end;
-
-constructor TFlatParser.Create(const ASrc: string);
-begin
-  inherited Create;
-  FSrc := ASrc;
-  FPos := 1;
-end;
-
-procedure TFlatParser.SkipWs;
-begin
-  while (FPos <= Length(FSrc)) and (FSrc[FPos] in [#9, #10, #13, ' ']) do
-    Inc(FPos);
-end;
-
-function TFlatParser.Hex4(out Value: Cardinal): Boolean;
+function HexAt(const S: string; P: Integer; out Value: Cardinal): Boolean;
 var
   I: Integer;
   C: Char;
 begin
   Result := False;
   Value := 0;
-  if FPos + 3 > Length(FSrc) then Exit;
+  if P + 3 > Length(S) then Exit;
   for I := 0 to 3 do
   begin
-    C := FSrc[FPos + I];
+    C := S[P + I];
     Value := Value shl 4;
     case C of
       '0'..'9': Value := Value or Cardinal(Ord(C) - Ord('0'));
@@ -109,130 +63,141 @@ begin
       Exit;
     end;
   end;
-  Inc(FPos, 4);
   Result := True;
 end;
 
-function TFlatParser.ParseString(out S: string): Boolean;
+{ Jsons.Decode turns \uXXXX into a single Char (lossy above $FF on D7).
+  Rewrite escapes >= $80 (incl. surrogate pairs) to raw UTF-8 bytes beforehand;
+  ASCII escapes (", \u000a, ...) are left for Jsons to decode. }
+function NormalizeUnicodeEscapes(const S: string): string;
 var
-  C: Char;
+  I: Integer;
   CP, Low: Cardinal;
 begin
-  Result := False;
-  S := '';
-  if (FPos > Length(FSrc)) or (FSrc[FPos] <> '"') then Exit;
-  Inc(FPos);
-  while FPos <= Length(FSrc) do
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
   begin
-    C := FSrc[FPos];
-    Inc(FPos);
-    if C = '"' then
+    if S[I] <> '\' then
     begin
-      Result := True;
-      Exit;
-    end;
-    if C <> '\' then
+      Result := Result + S[I];
+      Inc(I);
+    end
+    else if (I < Length(S)) and (S[I + 1] = 'u') and HexAt(S, I + 2, CP) and
+            (CP >= $80) then
     begin
-      S := S + C;
-      Continue;
+      Inc(I, 6);
+      if (CP >= $D800) and (CP <= $DBFF) and (I + 1 <= Length(S)) and
+         (S[I] = '\') and (S[I + 1] = 'u') and HexAt(S, I + 2, Low) and
+         (Low >= $DC00) and (Low <= $DFFF) then
+      begin
+        CP := $10000 + ((CP - $D800) shl 10) + (Low - $DC00);
+        Inc(I, 6);
+      end;
+      Result := Result + CodePointToUtf8(CP);
+    end
+    else
+    begin
+      { keep the escape pair intact so "\\u00e9" is not misread }
+      Result := Result + S[I];
+      if I < Length(S) then Result := Result + S[I + 1];
+      Inc(I, 2);
     end;
-    if FPos > Length(FSrc) then Exit;
-    C := FSrc[FPos];
-    Inc(FPos);
-    case C of
-      '"', '\', '/': S := S + C;
-      'b': S := S + #8;
-      'f': S := S + #12;
-      'n': S := S + #10;
-      'r': S := S + #13;
-      't': S := S + #9;
-      'u':
-        begin
-          if not Hex4(CP) then Exit;
-          { surrogate pair -> one code point }
-          if (CP >= $D800) and (CP <= $DBFF) and
-             (FPos + 1 <= Length(FSrc)) and
-             (FSrc[FPos] = '\') and (FSrc[FPos + 1] = 'u') then
+  end;
+end;
+
+function JsonStr(const S: string): string;
+  function U16(AUnit: Cardinal): string;
+  begin
+    Result := '\u' + LowerCase(IntToHex(AUnit, 4));
+  end;
+
+var
+  V: TJsonValue;
+  I, N, K: Integer;
+  B: Byte;
+  CP: Cardinal;
+begin
+  { manual decode: D7's UTF8Decode rejects 4-byte sequences }
+  V := TJsonValue.Create(nil);
+  try
+    Result := '"';
+    I := 1;
+    while I <= Length(S) do
+    begin
+      B := Byte(S[I]);
+      if B < $80 then
+      begin
+        Result := Result + V.Encode(S[I]);          { json4delphi escaping }
+        Inc(I);
+        Continue;
+      end;
+      if (B and $E0) = $C0 then begin N := 1; CP := B and $1F; end
+      else if (B and $F0) = $E0 then begin N := 2; CP := B and $0F; end
+      else if (B and $F8) = $F0 then begin N := 3; CP := B and $07; end
+      else begin N := -1; CP := B; end;
+      if (N > 0) and (I + N <= Length(S)) then
+      begin
+        for K := 1 to N do
+          if (Byte(S[I + K]) and $C0) = $80 then
+            CP := (CP shl 6) or (Byte(S[I + K]) and $3F)
+          else
           begin
-            Inc(FPos, 2);
-            if not Hex4(Low) then Exit;
-            CP := $10000 + ((CP - $D800) shl 10) + (Low - $DC00);
+            N := -1;
+            Break;
           end;
-          S := S + CodePointToUtf8(CP);
-        end;
-    else
-      Exit;
+      end
+      else
+        N := -1;
+      if N < 0 then
+      begin
+        Result := Result + U16(B);   { invalid byte: keep as Latin-1 }
+        Inc(I);
+        Continue;
+      end;
+      Inc(I, N + 1);
+      if CP >= $10000 then
+      begin
+        Dec(CP, $10000);
+        Result := Result + U16($D800 + (CP shr 10)) + U16($DC00 + (CP and $3FF));
+      end
+      else
+        Result := Result + U16(CP);
     end;
-  end;
-end;
-
-function TFlatParser.ParseBare(out S: string): Boolean;
-var
-  Start: Integer;
-begin
-  Start := FPos;
-  while (FPos <= Length(FSrc)) and
-        not (FSrc[FPos] in [',', '}', #9, #10, #13, ' ']) do
-    Inc(FPos);
-  S := Copy(FSrc, Start, FPos - Start);
-  Result := (S <> '') and not (S[1] in ['{', '[']);
-  if Result and (S = 'null') then S := '';
-end;
-
-function TFlatParser.Run(Dest: TStrings): Boolean;
-var
-  Key, Val: string;
-begin
-  Result := False;
-  SkipWs;
-  if (FPos > Length(FSrc)) or (FSrc[FPos] <> '{') then Exit;
-  Inc(FPos);
-  SkipWs;
-  if (FPos <= Length(FSrc)) and (FSrc[FPos] = '}') then
-  begin
-    Result := True;
-    Exit;
-  end;
-  while True do
-  begin
-    SkipWs;
-    if not ParseString(Key) then Exit;
-    SkipWs;
-    if (FPos > Length(FSrc)) or (FSrc[FPos] <> ':') then Exit;
-    Inc(FPos);
-    SkipWs;
-    if FPos > Length(FSrc) then Exit;
-    if FSrc[FPos] = '"' then
-    begin
-      if not ParseString(Val) then Exit;
-    end
-    else if not ParseBare(Val) then
-      Exit;
-    Dest.Values[Key] := Val;
-    SkipWs;
-    if FPos > Length(FSrc) then Exit;
-    if FSrc[FPos] = ',' then
-      Inc(FPos)
-    else if FSrc[FPos] = '}' then
-    begin
-      Result := True;
-      Exit;
-    end
-    else
-      Exit;
+    Result := Result + '"';
+  finally
+    V.Free;
   end;
 end;
 
 function JsonParseFlat(const AJson: string; Dest: TStrings): Boolean;
 var
-  P: TFlatParser;
+  Obj: TJsonObject;
+  I: Integer;
+  Pair: TJsonPair;
 begin
   Dest.Clear;
-  P := TFlatParser.Create(AJson);
+  Result := False;
+  Obj := TJsonObject.Create;
   try
-    Result := P.Run(Dest);
+    try
+      Obj.Parse(NormalizeUnicodeEscapes(AJson));
+    except
+      on Exception do Exit;     { json4delphi raises on malformed input }
+    end;
+    for I := 0 to Obj.Count - 1 do
+    begin
+      Pair := Obj.Items[I];
+      if Pair.Value.ValueType in [jvObject, jvArray] then
+      begin
+        Dest.Clear;
+        Exit;
+      end;
+      Dest.Values[Pair.Name] := Pair.Value.AsString;   { null -> '' }
+    end;
+    Result := True;
   finally
-    P.Free;
+    Obj.Free;
   end;
 end;
 
