@@ -6,7 +6,7 @@ Its pages are Glass Bead templates (`views/`), so you can use it from a browser.
 
 ## Build and run
 
-    cd examples/castalia-todo-app
+    cd examples/todo-app
     make                       # needs %COMPONENTES%, see ..\..\CLAUDE.md
     build\CastaliaTodoApp.exe
 

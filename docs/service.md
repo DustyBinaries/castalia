@@ -24,7 +24,7 @@ begin
 end.
 ```
 
-`examples/castalia-hello` is a complete program (`make` there).
+`examples/hello` is a complete program (`make` there).
 
 ## Command line
 

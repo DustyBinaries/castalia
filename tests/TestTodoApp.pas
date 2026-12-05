@@ -547,7 +547,7 @@ var
 begin
   { the real public folder of the example (the test exe lives in testsuild) }
   Static := TCastaliaStaticFiles.Create(
-    ExtractFilePath(ParamStr(0)) + '..\..\examples\castalia-todo-app\public');
+    ExtractFilePath(ParamStr(0)) + '..\..\examples\todo-app\public');
   try
     Static.Mount(FApp.Router, '');       { after the API routes, like the app }
     R := Call('GET', '/app.js');
@@ -611,7 +611,7 @@ begin
     'test-key-test-key-test-key-1234');
   Users := TMemoryUserProvider.Create;
   FViews := TGlassEngine.Create(
-    ExtractFilePath(ParamStr(0)) + '..\..\examples\castalia-todo-app\views');
+    ExtractFilePath(ParamStr(0)) + '..\..\examples\todo-app\views');
   FLogin := TTodoAuth.Create(Users, FViews);
   FPages := TTodoPages.Create(FLogin);
   Users.Add(LoginUser, '1', LoginPassword);
@@ -621,7 +621,7 @@ begin
   FPages.Install(FApp);
   FApp.Router.Resource('/api/todos', TTodoController, 'todos', 'int:1..');
   FStatic := TCastaliaStaticFiles.Create(
-    ExtractFilePath(ParamStr(0)) + '..\..\examples\castalia-todo-app\public');
+    ExtractFilePath(ParamStr(0)) + '..\..\examples\todo-app\public');
   FStatic.Mount(FApp.Router, '');
 end;
 

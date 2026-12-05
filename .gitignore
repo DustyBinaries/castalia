@@ -1,12 +1,12 @@
 *.dcu
 *.exe
 
-/examples/castalia-users-api/build/
+/examples/users-api/build/
 /tests/build/
-/examples/castalia-todo-app/build/
-/examples/castalia-todo-app/todos.json
-/examples/castalia-todo-app/todos.json.tmp
-/examples/castalia-todo-app/sessions/
+/examples/todo-app/build/
+/examples/todo-app/todos.json
+/examples/todo-app/todos.json.tmp
+/examples/todo-app/sessions/
 /magister/build/
-/examples/castalia-hello/build/
+/examples/hello/build/
 /build/

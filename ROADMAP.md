@@ -36,14 +36,14 @@
 - [x] Response helpers: `Json`, `Redirect`, `View` (`RespondView`), `Download`, `Html`, `Text`, status codes
 - [x] Static file serving, gzip (responses; static files left to nginx/Caddy), keep-alive tuning (`KeepAlive`, `ReadTimeoutMs`, `MaxConnections`, `MaxBodyBytes`)
 - [x] Exception handler producing proper 404/500 pages (HTML for browsers, JSON for APIs, `OnRenderError`, `ErrorViews`, `Debug`)
-- [x] **Exit:** a "Hello World" server runs as a console app and as a Windows Service (`examples/castalia-hello`, `docs/service.md`; verified with install, start, stop, uninstall)
+- [x] **Exit:** a "Hello World" server runs as a console app and as a Windows Service (`examples/hello`, `docs/service.md`; verified with install, start, stop, uninstall)
 
 ## Phase 2: Routing, middleware, controllers
 - [x] Router: verbs, parameters (`/users/:id`), constraints, named routes, groups, prefixes
 - [x] Middleware pipeline (`IMiddleware.Handle(Req, Res, Next)` next to the `Proceed` procedures; `Router.UseMiddleware`)
 - [x] Controllers with published actions and automatic parameter binding (Delphi 7 form: published `procedure Name;` actions, route parameters bound into published properties, body fields via allowlisted `Bind`; see `docs/controllers.md`)
 - [x] Route caching so the table isn't rebuilt on every start (routes are registered in code, so: `Router.Freeze`, a first-segment lookup index that also locks the table; called by `App.Start`)
-- [x] **Exit:** a small REST API works end-to-end with auth middleware (`examples/castalia-users-api`, `tests/TestUsersApi.pas`)
+- [x] **Exit:** a small REST API works end-to-end with auth middleware (`examples/users-api`, `tests/TestUsersApi.pas`)
 
 ## Phase 3: Glass Bead (templating)
 - [x] **Lexer, parser, AST, then an interpreter**, with no runtime Pascal compilation (`CastaliaGlassBead`, `docs/glassbead.md`)
@@ -77,7 +77,7 @@
 - [x] Validation (rule strings like `required|email|min:3`, error bags; see `docs/validation.md`)
 - [x] Authentication and CSRF protection (password hashing, login/logout, path guard, login throttle, CSRF tokens; see `docs/auth.md`)
 - [ ] Cache interface, events/listeners, mail (`TIdSMTP`), scheduler, simple job queue
-- [x] **Exit:** a login-protected CRUD app with forms works without extra libraries (`examples/castalia-todo-app`)
+- [x] **Exit:** a login-protected CRUD app with forms works without extra libraries (`examples/todo-app`)
 
 ## Phase 7: Muses (plugins)
 Two tiers, shipped in this order:

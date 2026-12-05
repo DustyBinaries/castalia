@@ -100,7 +100,7 @@ end;
 | `[]` | `True`, no rows |
 | not an array, an element that is not an object, a nested value, malformed JSON, or an empty string | `False`, `Items` empty |
 
-`examples/castalia-todo-app` uses it to load its todo file; to write one it builds the
+`examples/todo-app` uses it to load its todo file; to write one it builds the
 text with `JsonStr` and `Format`.
 
 ## Why the extra handling

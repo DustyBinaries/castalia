@@ -32,12 +32,12 @@ uses
   TestGlassBead in 'TestGlassBead.pas',
   TestGlassViews in 'TestGlassViews.pas',
   TestTodoApp in 'TestTodoApp.pas',
-  TodoStore in '..\examples\castalia-todo-app\TodoStore.pas',
-  TodoController in '..\examples\castalia-todo-app\TodoController.pas',
-  TodoAuth in '..\examples\castalia-todo-app\TodoAuth.pas',
-  TodoPages in '..\examples\castalia-todo-app\TodoPages.pas',
-  UserController in '..\examples\castalia-users-api\UserController.pas',
-  ApiKeyGuard in '..\examples\castalia-users-api\ApiKeyGuard.pas';
+  TodoStore in '..\examples\todo-app\TodoStore.pas',
+  TodoController in '..\examples\todo-app\TodoController.pas',
+  TodoAuth in '..\examples\todo-app\TodoAuth.pas',
+  TodoPages in '..\examples\todo-app\TodoPages.pas',
+  UserController in '..\examples\users-api\UserController.pas',
+  ApiKeyGuard in '..\examples\users-api\ApiKeyGuard.pas';
 
 var
   R: TTestResult;

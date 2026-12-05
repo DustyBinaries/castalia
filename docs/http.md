@@ -241,4 +241,4 @@ Caddy.
 
 `tests/TestCastaliaHttp.pas` covers the request and response types, and
 `tests/TestCastaliaApp.pas` covers `Handle`. The Indy wiring itself still needs a
-live server; test it with `curl` against `examples/castalia-users-api`.
+live server; test it with `curl` against `examples/users-api`.

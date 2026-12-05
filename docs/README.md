@@ -25,9 +25,9 @@ actually built.
 
 | Example | Shows |
 |---------|-------|
-| [`examples/castalia-hello`](../examples/castalia-hello/README.md) | hello world as a console program **and** a Windows Service, an upload form, gzip |
-| [`examples/castalia-users-api`](../examples/castalia-users-api/README.md) | REST resource controller, middleware (CORS, API key), in-memory data |
-| [`examples/castalia-todo-app`](../examples/castalia-todo-app/README.md) | a todo list stored in a JSON file, with login, CSRF and Glass Bead pages (layout, include): config, container, router, sessions, JSON |
+| [`examples/hello`](../examples/hello/README.md) | hello world as a console program **and** a Windows Service, an upload form, gzip |
+| [`examples/users-api`](../examples/users-api/README.md) | REST resource controller, middleware (CORS, API key), in-memory data |
+| [`examples/todo-app`](../examples/todo-app/README.md) | a todo list stored in a JSON file, with login, CSRF and Glass Bead pages (layout, include): config, container, router, sessions, JSON |
 
 ## Ground rules
 
@@ -45,7 +45,7 @@ actually built.
 
 Add new test units to `tests/CastaliaTests.dpr` (`uses`) and to the dependency
 line in `tests/Makefile`. The example API is built from
-`examples/castalia-users-api` with `dcc32 CastaliaUsersApi.dpr` or `make`.
+`examples/users-api` with `dcc32 CastaliaUsersApi.dpr` or `make`.
 
 ## Status
 

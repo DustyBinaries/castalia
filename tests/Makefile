@@ -15,8 +15,8 @@ JSON4D    = $(COMPONENTES)\ACBr\Fontes\Terceiros\json4delphi\src
 ACBRINC   = $(COMPONENTES)\ACBr\Fontes\ACBrComum
 SRC       = ..\src
 MAGISTER  = ..\magister
-EXAMPLE   = ..\examples\castalia-users-api
-TODO      = ..\examples\castalia-todo-app
+EXAMPLE   = ..\examples\users-api
+TODO      = ..\examples\todo-app
 BUILD     = build
 
 DCCFLAGS  = -Q -N$(BUILD) -E$(BUILD) -U"$(SRC);$(DUNIT);$(INDY);$(JSON4D)" -I"$(SRC);$(ACBRINC)"
