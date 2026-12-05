@@ -88,6 +88,18 @@ end;
 The prefix applies only to routes added while the group is open. Middleware is
 not scoped to groups; it is global.
 
+## Controller routes
+
+Instead of a handler method, a route can name a controller class and one of its
+published actions; `Resource` registers the standard REST set at once:
+
+```pascal
+Router.Get('/api/users/:id', TUserController, 'Show');
+Router.Resource('/api/users', TUserController);
+```
+
+See [Controllers](controllers.md). The action name is validated when you register it.
+
 ## Dispatch
 
 `Router.Dispatch(Req, Res)` does the following:

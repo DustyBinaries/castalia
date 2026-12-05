@@ -57,7 +57,7 @@ There is no authentication. Anyone who can reach the port can change the list.
 |------|------|
 | `CastaliaTodoApp.dpr` | loads config, registers `ITodoStore` as a **singleton** in `App.Container`, registers routes, starts the server |
 | `TodoStore.pas` | `ITodoStore` and `TJsonFileTodoStore`, which keeps the list in memory and rewrites the file after each change |
-| `TodoController.pas` | stateless handlers; each request gets the store with `Req.Scope.Require(ITodoStore, Store)` |
+| `TodoController.pas` | a `TCastaliaController`: published methods `Index`, `Show`, `Store`, `Update`, `Delete` are the actions, registered by `Router.Resource('/api/todos', TTodoController)`; the published `Id` property is filled from `:id`; the store comes from `Require(ITodoStore, ...)` |
 | `public/index.html` | the web page (plain HTML plus `fetch`), served by `CastaliaStatic` |
 
 Things worth copying:

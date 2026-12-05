@@ -21,11 +21,11 @@ BUILD     = build
 DCCFLAGS  = -Q -N$(BUILD) -E$(BUILD) -U"$(SRC);$(DUNIT);$(INDY);$(JSON4D)" -I"$(SRC);$(ACBRINC)"
 
 FRAMEWORK = $(SRC)\Castalia.inc $(SRC)\CastaliaHttp.pas $(SRC)\CastaliaJson.pas \
-            $(SRC)\CastaliaRouter.pas $(SRC)\CastaliaStrings.pas $(SRC)\CastaliaConfig.pas $(SRC)\CastaliaContainer.pas $(SRC)\CastaliaStatic.pas
+            $(SRC)\CastaliaRouter.pas $(SRC)\CastaliaStrings.pas $(SRC)\CastaliaConfig.pas $(SRC)\CastaliaContainer.pas $(SRC)\CastaliaStatic.pas $(SRC)\CastaliaBinder.pas $(SRC)\CastaliaController.pas
 
 all: $(BUILD)\CastaliaTests.exe
 
-$(BUILD)\CastaliaTests.exe: CastaliaTests.dpr TestCastaliaStatic.pas TestTodoApp.pas $(TODO)\TodoStore.pas $(TODO)\TodoController.pas TestCastaliaApp.pas TestCastaliaContainer.pas TestCastaliaConfig.pas TestCastaliaStrings.pas TestCastaliaJson.pas TestCastaliaRouter.pas TestCastaliaHttp.pas TestUsersApi.pas $(EXAMPLE)\UserController.pas $(EXAMPLE)\ApiKeyGuard.pas $(FRAMEWORK)
+$(BUILD)\CastaliaTests.exe: CastaliaTests.dpr TestCastaliaController.pas TestCastaliaStatic.pas TestTodoApp.pas $(TODO)\TodoStore.pas $(TODO)\TodoController.pas TestCastaliaApp.pas TestCastaliaContainer.pas TestCastaliaConfig.pas TestCastaliaStrings.pas TestCastaliaJson.pas TestCastaliaRouter.pas TestCastaliaHttp.pas TestUsersApi.pas $(EXAMPLE)\UserController.pas $(EXAMPLE)\ApiKeyGuard.pas $(FRAMEWORK)
 	@if not exist $(BUILD)\nul mkdir $(BUILD)
 	$(DCC) $(DCCFLAGS) CastaliaTests.dpr
 

@@ -32,7 +32,6 @@ type
   TTestTodoApi = class(TTestCase)
   private
     FApp: TCastaliaApp;
-    FController: TTodoController;
     FFile: string;
     FStore: ITodoStore;
     function Call(const AMethod, APath: string; const ABody: string = ''): TCastaliaResponse;
@@ -229,13 +228,11 @@ begin
   FStore := TJsonFileTodoStore.Create(FFile);
   FApp := TCastaliaApp.Create(0);
   FApp.Container.AddInstance(ITodoStore, FStore);
-  FController := TTodoController.Create;
-  FController.RegisterRoutes(FApp.Router);
+  FApp.Router.Resource('/api/todos', TTodoController);
 end;
 
 procedure TTestTodoApi.TearDown;
 begin
-  FController.Free;
   FApp.Free;
   FStore := nil;
   DeleteFile(FFile);

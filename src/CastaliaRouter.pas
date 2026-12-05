@@ -5,7 +5,7 @@ unit CastaliaRouter;
 interface
 
 uses
-  Classes, SysUtils, Contnrs, CastaliaStrings, CastaliaHttp;
+  Classes, SysUtils, Contnrs, CastaliaStrings, CastaliaHttp, CastaliaController;
 
 type
   TRouteHandler = procedure(Req: TCastaliaRequest; Res: TCastaliaResponse) of object;
@@ -31,6 +31,7 @@ type
   TCastaliaRouter = class
   private
     FRoutes: TObjectList;
+    FControllerRoutes: TObjectList;   { TControllerRoute adapters, owned }
     FMiddleware: array of TMiddlewareProc;
     FPrefix: TCString;
     FPrefixStack: TStringList;
@@ -40,12 +41,36 @@ type
     procedure Use(AMiddleware: TMiddlewareProc);
     procedure Group(const APrefix: TCString);
     procedure EndGroup;
-    procedure Add(const AMethod, APattern: TCString; AHandler: TRouteHandler);
-    procedure Get(const APattern: TCString; AHandler: TRouteHandler);
-    procedure Post(const APattern: TCString; AHandler: TRouteHandler);
-    procedure Put(const APattern: TCString; AHandler: TRouteHandler);
-    procedure Patch(const APattern: TCString; AHandler: TRouteHandler);
-    procedure Delete(const APattern: TCString; AHandler: TRouteHandler);
+    procedure Add(const AMethod, APattern: TCString; AHandler: TRouteHandler); overload;
+    procedure Get(const APattern: TCString; AHandler: TRouteHandler); overload;
+    procedure Post(const APattern: TCString; AHandler: TRouteHandler); overload;
+    procedure Put(const APattern: TCString; AHandler: TRouteHandler); overload;
+    procedure Patch(const APattern: TCString; AHandler: TRouteHandler); overload;
+    procedure Delete(const APattern: TCString; AHandler: TRouteHandler); overload;
+
+    { Controller actions: a new AController is created per request and its published
+      method AAction is called. Raises EControllerError at registration time if the
+      action is not a published method, so mistakes fail at startup. }
+    procedure Add(const AMethod, APattern: TCString; AController: TControllerClass;
+      const AAction: TCString); overload;
+    procedure Get(const APattern: TCString; AController: TControllerClass;
+      const AAction: TCString); overload;
+    procedure Post(const APattern: TCString; AController: TControllerClass;
+      const AAction: TCString); overload;
+    procedure Put(const APattern: TCString; AController: TControllerClass;
+      const AAction: TCString); overload;
+    procedure Patch(const APattern: TCString; AController: TControllerClass;
+      const AAction: TCString); overload;
+    procedure Delete(const APattern: TCString; AController: TControllerClass;
+      const AAction: TCString); overload;
+    { Registers the standard REST actions the controller actually publishes:
+        Index   GET    APattern
+        Show    GET    APattern/:id
+        Store   POST   APattern
+        Update  PUT    APattern/:id   and   PATCH APattern/:id
+        Delete  DELETE APattern/:id
+      Missing actions are skipped; raises EControllerError if it publishes none. }
+    procedure Resource(const APattern: TCString; AController: TControllerClass);
     procedure Dispatch(Req: TCastaliaRequest; Res: TCastaliaResponse);
   end;
 
@@ -141,6 +166,7 @@ constructor TCastaliaRouter.Create;
 begin
   inherited Create;
   FRoutes := TObjectList.Create(True);
+  FControllerRoutes := TObjectList.Create(True);
   FPrefixStack := TStringList.Create;
 end;
 
@@ -148,6 +174,7 @@ destructor TCastaliaRouter.Destroy;
 begin
   FPrefixStack.Free;
   FRoutes.Free;
+  FControllerRoutes.Free;
   inherited Destroy;
 end;
 
@@ -200,6 +227,73 @@ end;
 procedure TCastaliaRouter.Delete(const APattern: TCString; AHandler: TRouteHandler);
 begin
   Add('DELETE', APattern, AHandler);
+end;
+
+procedure TCastaliaRouter.Add(const AMethod, APattern: TCString;
+  AController: TControllerClass; const AAction: TCString);
+var
+  R: TControllerRoute;
+begin
+  R := TControllerRoute.Create(AController, AAction);   { validates the action }
+  FControllerRoutes.Add(R);
+  Add(AMethod, APattern, R.Handle);
+end;
+
+procedure TCastaliaRouter.Get(const APattern: TCString; AController: TControllerClass;
+  const AAction: TCString);
+begin
+  Add('GET', APattern, AController, AAction);
+end;
+
+procedure TCastaliaRouter.Post(const APattern: TCString; AController: TControllerClass;
+  const AAction: TCString);
+begin
+  Add('POST', APattern, AController, AAction);
+end;
+
+procedure TCastaliaRouter.Put(const APattern: TCString; AController: TControllerClass;
+  const AAction: TCString);
+begin
+  Add('PUT', APattern, AController, AAction);
+end;
+
+procedure TCastaliaRouter.Patch(const APattern: TCString; AController: TControllerClass;
+  const AAction: TCString);
+begin
+  Add('PATCH', APattern, AController, AAction);
+end;
+
+procedure TCastaliaRouter.Delete(const APattern: TCString; AController: TControllerClass;
+  const AAction: TCString);
+begin
+  Add('DELETE', APattern, AController, AAction);
+end;
+
+procedure TCastaliaRouter.Resource(const APattern: TCString;
+  AController: TControllerClass);
+var
+  Count: Integer;
+
+  procedure Map(const AMethod, ASuffix, AAction: TCString);
+  begin
+    if AController.MethodAddress(AAction) <> nil then
+    begin
+      Add(AMethod, APattern + ASuffix, AController, AAction);
+      Inc(Count);
+    end;
+  end;
+
+begin
+  Count := 0;
+  Map('GET', '', 'Index');
+  Map('POST', '', 'Store');
+  Map('GET', '/:id', 'Show');
+  Map('PUT', '/:id', 'Update');
+  Map('PATCH', '/:id', 'Update');
+  Map('DELETE', '/:id', 'Delete');
+  if Count = 0 then
+    raise EControllerError.Create(AController.ClassName +
+      ' publishes none of Index, Show, Store, Update, Delete');
 end;
 
 procedure TCastaliaRouter.Dispatch(Req: TCastaliaRequest; Res: TCastaliaResponse);
