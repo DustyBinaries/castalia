@@ -5,7 +5,8 @@ unit CastaliaRouter;
 interface
 
 uses
-  Classes, SysUtils, Contnrs, CastaliaStrings, CastaliaHttp, CastaliaController;
+  Classes, SysUtils, Contnrs, CastaliaStrings, CastaliaHttp, CastaliaController,
+  CastaliaRouteConstraints;
 
 type
   TRouteHandler = procedure(Req: TCastaliaRequest; Res: TCastaliaResponse) of object;
@@ -13,64 +14,115 @@ type
   TMiddlewareProc = procedure(Req: TCastaliaRequest; Res: TCastaliaResponse;
     var Proceed: Boolean) of object;
 
+  TCastaliaRouter = class;
+
   TRoute = class
   private
     FMethod: TCString;
     FPattern: TCString;
-    FSegments: TStringList;
+    FName: TCString;
+    FSegments: TStringList;      { literal | :param | *wildcard  (constraints removed) }
+    FConstraints: TStringList;   { param name -> TRouteConstraint (owned) }
     FHandler: TRouteHandler;
+    FRouter: TCastaliaRouter;
+    function ConstraintFor(const AParam: TCString): TRouteConstraint;
+    procedure SetConstraint(const AParam, ASpec: TCString);
   public
     constructor Create(const AMethod, APattern: TCString; AHandler: TRouteHandler);
     destructor Destroy; override;
     function Match(const APath: TCString; AParams: TStrings): Boolean;
+
+    { Constrains a :param, same syntax as inline (see CastaliaRouteConstraints):
+        Router.Get('/users/:id', Show).Where('id', 'int:1..');
+      Raises ERouteError if the route has no such :param (a *wildcard cannot be
+      constrained) or the constraint is invalid. Returns the route for chaining. }
+    function Where(const AParam, AConstraint: TCString): TRoute;
+    { Gives the route a unique name for Router.UrlFor. Raises ERouteError if the
+      name is taken or the route is already named. Returns the route. }
+    function Named(const AName: TCString): TRoute;
+    { Constraint spec of a :param, '' if none. }
+    function Constraint(const AParam: TCString): TCString;
+    { The URL for this route: ':param' and '*wildcard' segments filled from AValues
+      (Name=Value lines), each value checked against its constraint and
+      percent-encoded. Names used are added to AUsed (may be nil). Raises ERouteError. }
+    function BuildUrl(AValues, AUsed: TStrings): TCString;
+
     property Method: TCString read FMethod;
+    { The pattern as written, constraints included. }
     property Pattern: TCString read FPattern;
+    property Name: TCString read FName;
     property Handler: TRouteHandler read FHandler;
   end;
 
-  TCastaliaRouter = class
+  TCastaliaRouter = class(TCastaliaUrlGenerator)
   private
     FRoutes: TObjectList;
     FControllerRoutes: TObjectList;   { TControllerRoute adapters, owned }
+    FNamed: TStringList;              { route name -> TRoute (not owned) }
     FMiddleware: array of TMiddlewareProc;
     FPrefix: TCString;
     FPrefixStack: TStringList;
+    function FindNamed(const AName: TCString): TRoute;
   public
     constructor Create;
     destructor Destroy; override;
     procedure Use(AMiddleware: TMiddlewareProc);
     procedure Group(const APrefix: TCString);
     procedure EndGroup;
-    procedure Add(const AMethod, APattern: TCString; AHandler: TRouteHandler); overload;
-    procedure Get(const APattern: TCString; AHandler: TRouteHandler); overload;
-    procedure Post(const APattern: TCString; AHandler: TRouteHandler); overload;
-    procedure Put(const APattern: TCString; AHandler: TRouteHandler); overload;
-    procedure Patch(const APattern: TCString; AHandler: TRouteHandler); overload;
-    procedure Delete(const APattern: TCString; AHandler: TRouteHandler); overload;
+
+    { Each registration returns its TRoute (owned by the router) so it can be
+      refined: Router.Get('/users/:id(int)', Show).Named('users.show'). The result
+      may be ignored. }
+    function Add(const AMethod, APattern: TCString; AHandler: TRouteHandler): TRoute; overload;
+    function Get(const APattern: TCString; AHandler: TRouteHandler): TRoute; overload;
+    function Post(const APattern: TCString; AHandler: TRouteHandler): TRoute; overload;
+    function Put(const APattern: TCString; AHandler: TRouteHandler): TRoute; overload;
+    function Patch(const APattern: TCString; AHandler: TRouteHandler): TRoute; overload;
+    function Delete(const APattern: TCString; AHandler: TRouteHandler): TRoute; overload;
 
     { Controller actions: a new AController is created per request and its published
       method AAction is called. Raises EControllerError at registration time if the
       action is not a published method, so mistakes fail at startup. }
-    procedure Add(const AMethod, APattern: TCString; AController: TControllerClass;
-      const AAction: TCString); overload;
-    procedure Get(const APattern: TCString; AController: TControllerClass;
-      const AAction: TCString); overload;
-    procedure Post(const APattern: TCString; AController: TControllerClass;
-      const AAction: TCString); overload;
-    procedure Put(const APattern: TCString; AController: TControllerClass;
-      const AAction: TCString); overload;
-    procedure Patch(const APattern: TCString; AController: TControllerClass;
-      const AAction: TCString); overload;
-    procedure Delete(const APattern: TCString; AController: TControllerClass;
-      const AAction: TCString); overload;
+    function Add(const AMethod, APattern: TCString; AController: TControllerClass;
+      const AAction: TCString): TRoute; overload;
+    function Get(const APattern: TCString; AController: TControllerClass;
+      const AAction: TCString): TRoute; overload;
+    function Post(const APattern: TCString; AController: TControllerClass;
+      const AAction: TCString): TRoute; overload;
+    function Put(const APattern: TCString; AController: TControllerClass;
+      const AAction: TCString): TRoute; overload;
+    function Patch(const APattern: TCString; AController: TControllerClass;
+      const AAction: TCString): TRoute; overload;
+    function Delete(const APattern: TCString; AController: TControllerClass;
+      const AAction: TCString): TRoute; overload;
+
     { Registers the standard REST actions the controller actually publishes:
         Index   GET    APattern
         Show    GET    APattern/:id
         Store   POST   APattern
         Update  PUT    APattern/:id   and   PATCH APattern/:id
         Delete  DELETE APattern/:id
-      Missing actions are skipped; raises EControllerError if it publishes none. }
-    procedure Resource(const APattern: TCString; AController: TControllerClass);
+      Missing actions are skipped; raises EControllerError if it publishes none.
+      ANamePrefix, if given, names the routes ANamePrefix + '.index', '.store',
+      '.show', '.update' (the PUT route; PATCH has the same URL) and '.delete'.
+      AIdConstraint, if given, constrains :id, e.g. 'int:1..'. }
+    procedure Resource(const APattern: TCString; AController: TControllerClass;
+      const ANamePrefix: TCString = ''; const AIdConstraint: TCString = '');
+
+    { Records the name for a route (called by TRoute.Named). }
+    procedure RegisterName(ARoute: TRoute; const AName: TCString);
+    function HasRoute(const AName: TCString): Boolean;
+    { The named route, or raises ERouteError. }
+    function RouteNamed(const AName: TCString): TRoute;
+    { URL of a named route. Name/value pairs alternate in AParams:
+        Router.UrlFor('users.show', ['id', 42]);                // /users/42
+        Router.UrlFor('users.index', ['page', 2, 'q', 'a b']);  // /users?page=2&q=a%20b
+      Values fill the route's :params (each checked against its constraint and
+      percent-encoded); pairs the route does not use become the query string.
+      Raises ERouteError for an unknown name, a missing parameter, a value that
+      breaks its constraint, an odd number of arguments, or an unsupported value type. }
+    function UrlFor(const AName: TCString; const AParams: array of const): TCString; override;
+
     procedure Dispatch(Req: TCastaliaRequest; Res: TCastaliaResponse);
   end;
 
@@ -95,24 +147,114 @@ end;
 
 constructor TRoute.Create(const AMethod, APattern: TCString; AHandler: TRouteHandler);
 var
-  I: Integer;
+  I, P: Integer;
+  Seg, Spec: TCString;
 begin
   inherited Create;
   FMethod := UpperCase(AMethod);
   FPattern := APattern;
   FHandler := AHandler;
+  { if anything below raises, Delphi calls Destroy for us, which frees these }
   FSegments := TStringList.Create;
+  FConstraints := TStringList.Create;
   SplitPath(APattern, FSegments);
-  for I := 0 to FSegments.Count - 2 do
-    if (FSegments[I] <> '') and (FSegments[I][1] = '*') then
-      raise Exception.Create('Route "' + APattern +
+  for I := 0 to FSegments.Count - 1 do
+  begin
+    Seg := FSegments[I];
+    if (Seg <> '') and (Seg[1] = '*') and (I < FSegments.Count - 1) then
+      raise ERouteError.Create('Route "' + APattern +
         '": a *wildcard segment must be the last one');
+    if (Seg <> '') and (Seg[1] in [':', '*']) then
+    begin
+      P := Pos('(', Seg);
+      if P > 0 then
+      begin
+        if (Seg[1] = '*') then
+          raise ERouteError.Create('Route "' + APattern +
+            '": a *wildcard cannot have a constraint');
+        if Seg[Length(Seg)] <> ')' then
+          raise ERouteError.Create('Route "' + APattern + '": segment "' + Seg +
+            '" is missing its closing parenthesis');
+        Spec := Copy(Seg, P + 1, Length(Seg) - P - 1);
+        Seg := Copy(Seg, 1, P - 1);
+        FSegments[I] := Seg;
+        if Length(Seg) < 2 then
+          raise ERouteError.Create('Route "' + APattern + '": a parameter needs a name');
+        SetConstraint(Copy(Seg, 2, MaxInt), Spec);
+      end
+      else if Length(Seg) < 2 then
+        raise ERouteError.Create('Route "' + APattern + '": a parameter needs a name');
+    end;
+  end;
 end;
 
 destructor TRoute.Destroy;
+var
+  I: Integer;
 begin
+  for I := 0 to FConstraints.Count - 1 do
+    FConstraints.Objects[I].Free;
+  FConstraints.Free;
   FSegments.Free;
   inherited Destroy;
+end;
+
+function TRoute.ConstraintFor(const AParam: TCString): TRouteConstraint;
+var
+  I: Integer;
+begin
+  I := FConstraints.IndexOf(AParam);
+  if I >= 0 then
+    Result := TRouteConstraint(FConstraints.Objects[I])
+  else
+    Result := nil;
+end;
+
+procedure TRoute.SetConstraint(const AParam, ASpec: TCString);
+var
+  C: TRouteConstraint;
+  I: Integer;
+begin
+  C := TRouteConstraint.Create(ASpec);       { raises ERouteError if invalid }
+  I := FConstraints.IndexOf(AParam);
+  if I >= 0 then
+  begin
+    FConstraints.Objects[I].Free;
+    FConstraints.Objects[I] := C;
+  end
+  else
+    FConstraints.AddObject(AParam, C);
+end;
+
+function TRoute.Where(const AParam, AConstraint: TCString): TRoute;
+var
+  I: Integer;
+  Found: Boolean;
+begin
+  Found := False;
+  for I := 0 to FSegments.Count - 1 do
+    if FSegments[I] = ':' + AParam then Found := True;
+  if not Found then
+    raise ERouteError.Create('Route "' + FPattern + '" has no :' + AParam +
+      ' parameter to constrain');
+  SetConstraint(AParam, AConstraint);
+  Result := Self;
+end;
+
+function TRoute.Constraint(const AParam: TCString): TCString;
+var
+  C: TRouteConstraint;
+begin
+  C := ConstraintFor(AParam);
+  if C = nil then Result := '' else Result := C.Spec;
+end;
+
+function TRoute.Named(const AName: TCString): TRoute;
+begin
+  if FRouter = nil then
+    raise ERouteError.Create('Route "' + FPattern + '" is not registered with a router');
+  FRouter.RegisterName(Self, AName);
+  Result := Self;
 end;
 
 function TRoute.Match(const APath: TCString; AParams: TStrings): Boolean;
@@ -120,7 +262,8 @@ var
   Parts: TStringList;
   I, Fixed: Integer;
   Wild: Boolean;
-  Rest: TCString;
+  Rest, ParamName: TCString;
+  C: TRouteConstraint;
 begin
   Result := False;
   Parts := TStringList.Create;
@@ -141,7 +284,12 @@ begin
     end;
     for I := 0 to Fixed - 1 do
       if (FSegments[I] <> '') and (FSegments[I][1] = ':') then
-        AParams.Values[Copy(FSegments[I], 2, MaxInt)] := Parts[I]
+      begin
+        ParamName := Copy(FSegments[I], 2, MaxInt);
+        C := ConstraintFor(ParamName);
+        if (C <> nil) and not C.Accepts(Parts[I]) then Exit;    { no match }
+        AParams.Values[ParamName] := Parts[I];
+      end
       else if FSegments[I] <> Parts[I] then
         Exit;
     if Wild then
@@ -160,6 +308,59 @@ begin
   end;
 end;
 
+function TRoute.BuildUrl(AValues, AUsed: TStrings): TCString;
+var
+  I, J, P: Integer;
+  Seg, ParamName, Value, Piece: TCString;
+  C: TRouteConstraint;
+  Pieces: TStringList;
+begin
+  Result := '';
+  for I := 0 to FSegments.Count - 1 do
+  begin
+    Seg := FSegments[I];
+    if (Seg = '') or not (Seg[1] in [':', '*']) then
+    begin
+      Result := Result + '/' + Seg;
+      Continue;
+    end;
+    ParamName := Copy(Seg, 2, MaxInt);
+    P := AValues.IndexOfName(ParamName);
+    if Seg[1] = '*' then
+    begin
+      { wildcard: optional; each path piece is encoded, slashes kept }
+      if P < 0 then Continue;
+      if AUsed <> nil then AUsed.Add(ParamName);
+      Value := AValues.Values[ParamName];
+      Pieces := TStringList.Create;
+      try
+        SplitPath(Value, Pieces);
+        for J := 0 to Pieces.Count - 1 do
+        begin
+          Piece := Pieces[J];
+          Result := Result + '/' + UrlEncode(Piece);
+        end;
+      finally
+        Pieces.Free;
+      end;
+      Continue;
+    end;
+    if P < 0 then
+      raise ERouteError.Create('Missing parameter "' + ParamName + '" for route "' +
+        FName + FPattern + '"');
+    Value := AValues.Values[ParamName];
+    if Value = '' then
+      raise ERouteError.Create('Parameter "' + ParamName + '" must not be empty');
+    C := ConstraintFor(ParamName);
+    if (C <> nil) and not C.Accepts(Value) then
+      raise ERouteError.Create('Parameter "' + ParamName + '" = "' + Value +
+        '" does not satisfy the constraint "' + C.Spec + '"');
+    if AUsed <> nil then AUsed.Add(ParamName);
+    Result := Result + '/' + UrlEncode(Value);
+  end;
+  if Result = '' then Result := '/';
+end;
+
 { TCastaliaRouter }
 
 constructor TCastaliaRouter.Create;
@@ -167,12 +368,14 @@ begin
   inherited Create;
   FRoutes := TObjectList.Create(True);
   FControllerRoutes := TObjectList.Create(True);
+  FNamed := TStringList.Create;
   FPrefixStack := TStringList.Create;
 end;
 
 destructor TCastaliaRouter.Destroy;
 begin
   FPrefixStack.Free;
+  FNamed.Free;
   FRoutes.Free;
   FControllerRoutes.Free;
   inherited Destroy;
@@ -199,101 +402,195 @@ begin
   end;
 end;
 
-procedure TCastaliaRouter.Add(const AMethod, APattern: TCString; AHandler: TRouteHandler);
+function TCastaliaRouter.Add(const AMethod, APattern: TCString;
+  AHandler: TRouteHandler): TRoute;
 begin
-  FRoutes.Add(TRoute.Create(AMethod, FPrefix + APattern, AHandler));
+  Result := TRoute.Create(AMethod, FPrefix + APattern, AHandler);
+  Result.FRouter := Self;
+  FRoutes.Add(Result);
 end;
 
-procedure TCastaliaRouter.Get(const APattern: TCString; AHandler: TRouteHandler);
+function TCastaliaRouter.Get(const APattern: TCString; AHandler: TRouteHandler): TRoute;
 begin
-  Add('GET', APattern, AHandler);
+  Result := Add('GET', APattern, AHandler);
 end;
 
-procedure TCastaliaRouter.Post(const APattern: TCString; AHandler: TRouteHandler);
+function TCastaliaRouter.Post(const APattern: TCString; AHandler: TRouteHandler): TRoute;
 begin
-  Add('POST', APattern, AHandler);
+  Result := Add('POST', APattern, AHandler);
 end;
 
-procedure TCastaliaRouter.Put(const APattern: TCString; AHandler: TRouteHandler);
+function TCastaliaRouter.Put(const APattern: TCString; AHandler: TRouteHandler): TRoute;
 begin
-  Add('PUT', APattern, AHandler);
+  Result := Add('PUT', APattern, AHandler);
 end;
 
-procedure TCastaliaRouter.Patch(const APattern: TCString; AHandler: TRouteHandler);
+function TCastaliaRouter.Patch(const APattern: TCString; AHandler: TRouteHandler): TRoute;
 begin
-  Add('PATCH', APattern, AHandler);
+  Result := Add('PATCH', APattern, AHandler);
 end;
 
-procedure TCastaliaRouter.Delete(const APattern: TCString; AHandler: TRouteHandler);
+function TCastaliaRouter.Delete(const APattern: TCString; AHandler: TRouteHandler): TRoute;
 begin
-  Add('DELETE', APattern, AHandler);
+  Result := Add('DELETE', APattern, AHandler);
 end;
 
-procedure TCastaliaRouter.Add(const AMethod, APattern: TCString;
-  AController: TControllerClass; const AAction: TCString);
+function TCastaliaRouter.Add(const AMethod, APattern: TCString;
+  AController: TControllerClass; const AAction: TCString): TRoute;
 var
   R: TControllerRoute;
 begin
   R := TControllerRoute.Create(AController, AAction);   { validates the action }
   FControllerRoutes.Add(R);
-  Add(AMethod, APattern, R.Handle);
+  Result := Add(AMethod, APattern, R.Handle);
 end;
 
-procedure TCastaliaRouter.Get(const APattern: TCString; AController: TControllerClass;
-  const AAction: TCString);
+function TCastaliaRouter.Get(const APattern: TCString; AController: TControllerClass;
+  const AAction: TCString): TRoute;
 begin
-  Add('GET', APattern, AController, AAction);
+  Result := Add('GET', APattern, AController, AAction);
 end;
 
-procedure TCastaliaRouter.Post(const APattern: TCString; AController: TControllerClass;
-  const AAction: TCString);
+function TCastaliaRouter.Post(const APattern: TCString; AController: TControllerClass;
+  const AAction: TCString): TRoute;
 begin
-  Add('POST', APattern, AController, AAction);
+  Result := Add('POST', APattern, AController, AAction);
 end;
 
-procedure TCastaliaRouter.Put(const APattern: TCString; AController: TControllerClass;
-  const AAction: TCString);
+function TCastaliaRouter.Put(const APattern: TCString; AController: TControllerClass;
+  const AAction: TCString): TRoute;
 begin
-  Add('PUT', APattern, AController, AAction);
+  Result := Add('PUT', APattern, AController, AAction);
 end;
 
-procedure TCastaliaRouter.Patch(const APattern: TCString; AController: TControllerClass;
-  const AAction: TCString);
+function TCastaliaRouter.Patch(const APattern: TCString; AController: TControllerClass;
+  const AAction: TCString): TRoute;
 begin
-  Add('PATCH', APattern, AController, AAction);
+  Result := Add('PATCH', APattern, AController, AAction);
 end;
 
-procedure TCastaliaRouter.Delete(const APattern: TCString; AController: TControllerClass;
-  const AAction: TCString);
+function TCastaliaRouter.Delete(const APattern: TCString; AController: TControllerClass;
+  const AAction: TCString): TRoute;
 begin
-  Add('DELETE', APattern, AController, AAction);
+  Result := Add('DELETE', APattern, AController, AAction);
 end;
 
 procedure TCastaliaRouter.Resource(const APattern: TCString;
-  AController: TControllerClass);
+  AController: TControllerClass; const ANamePrefix, AIdConstraint: TCString);
 var
   Count: Integer;
+  IdSegment: TCString;
 
-  procedure Map(const AMethod, ASuffix, AAction: TCString);
+  procedure Map(const AMethod, ASuffix, AAction, AName: TCString);
+  var
+    R: TRoute;
   begin
     if AController.MethodAddress(AAction) <> nil then
     begin
-      Add(AMethod, APattern + ASuffix, AController, AAction);
+      R := Add(AMethod, APattern + ASuffix, AController, AAction);
+      if (ANamePrefix <> '') and (AName <> '') then
+        R.Named(ANamePrefix + '.' + AName);
       Inc(Count);
     end;
   end;
 
 begin
   Count := 0;
-  Map('GET', '', 'Index');
-  Map('POST', '', 'Store');
-  Map('GET', '/:id', 'Show');
-  Map('PUT', '/:id', 'Update');
-  Map('PATCH', '/:id', 'Update');
-  Map('DELETE', '/:id', 'Delete');
+  IdSegment := '/:id';
+  if AIdConstraint <> '' then
+    IdSegment := IdSegment + '(' + AIdConstraint + ')';
+  Map('GET', '', 'Index', 'index');
+  Map('POST', '', 'Store', 'store');
+  Map('GET', IdSegment, 'Show', 'show');
+  Map('PUT', IdSegment, 'Update', 'update');
+  Map('PATCH', IdSegment, 'Update', '');       { same URL as the PUT route }
+  Map('DELETE', IdSegment, 'Delete', 'delete');
   if Count = 0 then
     raise EControllerError.Create(AController.ClassName +
       ' publishes none of Index, Show, Store, Update, Delete');
+end;
+
+procedure TCastaliaRouter.RegisterName(ARoute: TRoute; const AName: TCString);
+begin
+  if AName = '' then
+    raise ERouteError.Create('A route name must not be empty');
+  if ARoute.FName <> '' then
+    raise ERouteError.Create('Route "' + ARoute.FPattern + '" is already named "' +
+      ARoute.FName + '"');
+  { exact comparison: TStringList.IndexOf would ignore case }
+  if FindNamed(AName) <> nil then
+    raise ERouteError.Create('Route name "' + AName + '" is already in use');
+  ARoute.FName := AName;
+  FNamed.AddObject(AName, ARoute);
+end;
+
+function TCastaliaRouter.FindNamed(const AName: TCString): TRoute;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to FNamed.Count - 1 do
+    if FNamed[I] = AName then
+    begin
+      Result := TRoute(FNamed.Objects[I]);
+      Exit;
+    end;
+end;
+
+function TCastaliaRouter.HasRoute(const AName: TCString): Boolean;
+begin
+  Result := FindNamed(AName) <> nil;
+end;
+
+function TCastaliaRouter.RouteNamed(const AName: TCString): TRoute;
+begin
+  Result := FindNamed(AName);
+  if Result = nil then
+    raise ERouteError.Create('No route named "' + AName + '"');
+end;
+
+function TCastaliaRouter.UrlFor(const AName: TCString;
+  const AParams: array of const): TCString;
+var
+  Route: TRoute;
+  Values, Used: TStringList;
+  I: Integer;
+  PName, PValue: TCString;
+  Query: TCString;
+begin
+  Route := RouteNamed(AName);
+  if Odd(Length(AParams)) then
+    raise ERouteError.Create('UrlFor("' + AName +
+      '"): parameters come in name/value pairs');
+  Values := TStringList.Create;
+  Used := TStringList.Create;
+  try
+    I := 0;
+    while I < Length(AParams) do
+    begin
+      if not VarRecToCStr(AParams[I], PName) or (PName = '') then
+        raise ERouteError.Create('UrlFor("' + AName + '"): argument ' + IntToStr(I + 1) +
+          ' must be a parameter name');
+      if not VarRecToCStr(AParams[I + 1], PValue) then
+        raise ERouteError.Create('UrlFor("' + AName + '"): the value of "' + PName +
+          '" has an unsupported type (use strings, integers or Booleans)');
+      Values.Add(PName + '=' + PValue);       { Add, not Values[]: keeps empty values }
+      Inc(I, 2);
+    end;
+    Result := Route.BuildUrl(Values, Used);
+    Query := '';
+    for I := 0 to Values.Count - 1 do
+    begin
+      PName := Values.Names[I];
+      if Used.IndexOf(PName) >= 0 then Continue;
+      if Query <> '' then Query := Query + '&';
+      Query := Query + UrlEncode(PName) + '=' + UrlEncode(Values.Values[PName]);
+    end;
+    if Query <> '' then Result := Result + '?' + Query;
+  finally
+    Used.Free;
+    Values.Free;
+  end;
 end;
 
 procedure TCastaliaRouter.Dispatch(Req: TCastaliaRequest; Res: TCastaliaResponse);
@@ -303,6 +600,7 @@ var
   Proceed, PathMatched: Boolean;
   Allow: TCString;
 begin
+  Req.Urls := Self;
   Proceed := True;
   for I := 0 to High(FMiddleware) do
   begin
@@ -321,6 +619,7 @@ begin
       if (Route.Method = Req.Method) or
          ((Req.Method = 'HEAD') and (Route.Method = 'GET')) then
       begin
+        Req.RouteName := Route.Name;
         Route.Handler(Req, Res);
         Exit;
       end;

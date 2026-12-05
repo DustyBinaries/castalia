@@ -45,7 +45,7 @@ type
     procedure CreateRejectsTooLongTitle;
     procedure CreateRejectsNonObjectBody;
     procedure ShowAndNotFound;
-    procedure InvalidIdIs400;
+    procedure InvalidIdIs404;
     procedure PatchTogglesDone;
     procedure PatchRejectsBadDone;
     procedure PatchNeedsAField;
@@ -228,7 +228,7 @@ begin
   FStore := TJsonFileTodoStore.Create(FFile);
   FApp := TCastaliaApp.Create(0);
   FApp.Container.AddInstance(ITodoStore, FStore);
-  FApp.Router.Resource('/api/todos', TTodoController);
+  FApp.Router.Resource('/api/todos', TTodoController, 'todos', 'int:1..');
 end;
 
 procedure TTestTodoApi.TearDown;
@@ -356,19 +356,19 @@ begin
   end;
 end;
 
-procedure TTestTodoApi.InvalidIdIs400;
+procedure TTestTodoApi.InvalidIdIs404;
 var
   R: TCastaliaResponse;
 begin
   R := Call('GET', '/api/todos/abc');
   try
-    CheckEquals(400, R.Status);
+    CheckEquals(404, R.Status, 'not a valid id: no route');
   finally
     R.Free;
   end;
   R := Call('DELETE', '/api/todos/0');
   try
-    CheckEquals(400, R.Status);
+    CheckEquals(404, R.Status, 'not a valid id: no route');
   finally
     R.Free;
   end;

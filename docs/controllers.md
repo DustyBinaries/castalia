@@ -68,6 +68,11 @@ the first request. The name is case-insensitive.
 | `Update` | `PUT /prefix/:id` and `PATCH /prefix/:id` |
 | `Delete` | `DELETE /prefix/:id` |
 
+`Resource(Prefix, Controller, NamePrefix, IdConstraint)` also names the routes
+(`NamePrefix.show`, ...) and constrains `:id` (e.g. `'int:1..'`, so `/todos/abc` is a
+404 before the controller exists). Use `UrlFor('todos.show', ['id', 5])` in an action to
+build links such as the `Location` of `Created`. See [Router](router.md#named-routes-and-url-generation).
+
 Because a skipped action registers no route, `POST /prefix` to a controller without
 `Store` answers `405 Method not allowed` with the right `Allow` header.
 

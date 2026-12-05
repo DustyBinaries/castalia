@@ -16,6 +16,7 @@ uses
   CastaliaConfig in '..\..\src\CastaliaConfig.pas',
   CastaliaContainer in '..\..\src\CastaliaContainer.pas',
   CastaliaHttp in '..\..\src\CastaliaHttp.pas',
+  CastaliaRouteConstraints in '..\..\src\CastaliaRouteConstraints.pas',
   CastaliaRouter in '..\..\src\CastaliaRouter.pas',
   CastaliaStatic in '..\..\src\CastaliaStatic.pas',
   CastaliaBinder in '..\..\src\CastaliaBinder.pas',
@@ -74,7 +75,7 @@ begin
     App.Container.Require(ITodoStore, Store);
     Store := nil;
     App.Router.Use(App.LogMiddleware);
-    App.Router.Resource('/api/todos', TTodoController);
+    App.Router.Resource('/api/todos', TTodoController, 'todos', 'int:1..');
     { last: the first matching route wins, so the API keeps priority over files }
     Static.Mount(App.Router, '');
 

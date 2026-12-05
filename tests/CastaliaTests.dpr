@@ -10,6 +10,7 @@ uses
   TextTestRunner,
   TestCastaliaStrings in 'TestCastaliaStrings.pas',
   TestCastaliaController in 'TestCastaliaController.pas',
+  TestCastaliaRouteFeatures in 'TestCastaliaRouteFeatures.pas',
   TestCastaliaStatic in 'TestCastaliaStatic.pas',
   TestCastaliaApp in 'TestCastaliaApp.pas',
   TestCastaliaContainer in 'TestCastaliaContainer.pas',

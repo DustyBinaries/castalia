@@ -39,7 +39,7 @@
 - [ ] **Exit:** a "Hello World" server runs as a console app and as a Windows Service
 
 ## Phase 2: Routing, middleware, controllers
-- [ ] Router: verbs, parameters (`/users/:id`), constraints, named routes, groups, prefixes
+- [x] Router: verbs, parameters (`/users/:id`), constraints, named routes, groups, prefixes
 - [ ] Middleware pipeline (`IMiddleware.Handle(Request, Next)`)
 - [x] Controllers with published actions and automatic parameter binding (Delphi 7 form: published `procedure Name;` actions, route parameters bound into published properties, body fields via allowlisted `Bind`; see `docs/controllers.md`)
 - [ ] Route caching so the table isn't rebuilt on every start

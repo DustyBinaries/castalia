@@ -18,6 +18,17 @@ type
     property Status: Integer read FStatus;
   end;
 
+  { Builds URLs from route names. Implemented by the router and handed to every
+    request (Req.Urls) so handlers can generate links without knowing the router. }
+  TCastaliaUrlGenerator = class
+  public
+    { Name/value pairs alternate: UrlFor('users.show', ['id', 42, 'tab', 'posts']).
+      Raises ERouteError (CastaliaRouteConstraints) for an unknown route, a missing
+      or invalid parameter. Extra pairs become the query string. }
+    function UrlFor(const AName: TCString; const AParams: array of const): TCString;
+      virtual; abstract;
+  end;
+
   TCastaliaRequest = class
   private
     FInfo: TIdHTTPRequestInfo;
@@ -29,6 +40,8 @@ type
     FMethod, FPath: TCString;
     FHeaders, FQuery: TStringList;
     FScope: TCastaliaScope;
+    FUrls: TCastaliaUrlGenerator;
+    FRouteName: TCString;
     function GetMethod: TCString;
     function GetPath: TCString;
     function GetBody: TCString;
@@ -48,6 +61,12 @@ type
     { Request-scoped services. Set by TCastaliaApp for the duration of the
       request (owned by the app, not the request); nil for bare test requests. }
     property Scope: TCastaliaScope read FScope write FScope;
+    { Set by the router for the matched route; '' if the route is unnamed. }
+    property RouteName: TCString read FRouteName write FRouteName;
+    { Set by the router while dispatching; nil for bare test requests. }
+    property Urls: TCastaliaUrlGenerator read FUrls write FUrls;
+    { URL of a named route (see TCastaliaRouter.UrlFor). }
+    function UrlFor(const AName: TCString; const AParams: array of const): TCString;
   end;
 
   TCastaliaResponse = class
@@ -174,6 +193,14 @@ begin
     Result := FInfo.Params.Values[AName];
   if Result = '' then
     Result := ADefault;
+end;
+
+function TCastaliaRequest.UrlFor(const AName: TCString;
+  const AParams: array of const): TCString;
+begin
+  if FUrls = nil then
+    raise Exception.Create('No URL generator on this request (is it dispatched by a router?)');
+  Result := FUrls.UrlFor(AName, AParams);
 end;
 
 function TCastaliaRequest.Route(const AName: TCString): TCString;

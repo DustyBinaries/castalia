@@ -88,6 +88,61 @@ end;
 The prefix applies only to routes added while the group is open. Middleware is
 not scoped to groups; it is global.
 
+## Route constraints
+
+A parameter can carry a constraint, written in parentheses after its name. A value
+that fails the check means the route does **not match**, so the request falls through
+to the next route and usually ends in 404 (a wrong method on a path that does match is
+still 405).
+
+```pascal
+Router.Get('/users/:id(int)', Show);
+Router.Get('/pages/:n(int:1..100)', Page);
+Router.Get('/lang/:code(in:en,pt,es)', Lang);
+Router.Get('/pages/:n', Page).Where('n', 'int:1..100');   // same thing, fluent
+```
+
+| Constraint | Accepts |
+|------------|---------|
+| `int` | optional `-` and digits; range forms `int:1..100`, `int:1..`, `int:..99` |
+| `alpha` / `alnum` | ASCII letters / letters and digits |
+| `slug` | lowercase letters, digits and single hyphens, not at either end |
+| `uuid` | `8-4-4-4-12` hex digits |
+| `hex` | hex digits |
+| `in:a,b,c` | exactly one of the listed values (case-sensitive) |
+| `len:3..20` | length in characters (bytes on Delphi 7) |
+
+All checks are ASCII only. An invalid constraint, a constraint on a wildcard or an
+unknown parameter, or an unclosed `(` raises `ERouteError` at registration.
+
+## Named routes and URL generation
+
+`Get`, `Post`, ... return the `TRoute`, so you can name it and build URLs from the name
+instead of repeating paths:
+
+```pascal
+Router.Get('/users/:id(int)', Show).Named('users.show');
+
+Router.UrlFor('users.show', ['id', 42]);                 // /users/42
+Router.UrlFor('users.show', ['id', 42, 'tab', 'posts']); // /users/42?tab=posts
+```
+
+`UrlFor` takes name/value pairs. Values may be integers, `Int64`, `Boolean`
+(`true`/`false`), characters or strings; each is UTF-8 percent-encoded (wildcard values
+keep their `/`). Pairs that are not route parameters become the query string. Group
+prefixes are included. It raises `ERouteError` for an unknown name, a missing or empty
+parameter, a value that violates the route's constraint, an odd number of arguments or
+an unsupported value type. Names are unique and case-sensitive; naming twice or
+renaming raises `ERouteError`.
+
+Inside a handler use `Req.UrlFor(...)` (or `UrlFor(...)` in a controller);
+`Req.RouteName` is the name of the matched route (`''` if unnamed).
+
+`Router.Resource('/api/todos', TTodoController, 'todos', 'int:1..')` names the routes
+`todos.index`, `todos.store`, `todos.show`, `todos.update` and `todos.delete` (the PATCH
+route stays unnamed) and applies the constraint to `:id`. Without a name prefix nothing
+is named.
+
 ## Controller routes
 
 Instead of a handler method, a route can name a controller class and one of its

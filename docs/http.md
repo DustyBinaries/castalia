@@ -16,7 +16,10 @@ objects.
 | `Route(Name)` / `RouteParams` | captured `:param` values from the matched route |
 | `Scope` | per-request service scope, see [Service container](container.md) |
 
-`Scope` is set by `TCastaliaApp` for the duration of the request. It is `nil` for
+| `RouteName` | name of the matched route, `''` if unnamed |
+| `UrlFor(Name, [..])` | URL of a named route, see [Router](router.md#named-routes-and-url-generation) |
+
+`UrlFor` raises if the request was not dispatched by a router. `Scope` is set by `TCastaliaApp` for the duration of the request. It is `nil` for
 requests you construct yourself unless you assign one.
 
 ### Requests without Indy (tests)

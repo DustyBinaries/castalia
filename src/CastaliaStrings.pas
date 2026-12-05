@@ -18,6 +18,9 @@ unit CastaliaStrings;
 
 interface
 
+uses
+  SysUtils;
+
 type
 {$IFDEF CASTALIA_MODERN}
   TCString = UnicodeString;
@@ -49,6 +52,15 @@ function CStrToFileName(const S: TCString): string;
 // The reverse: a file name from the OS -> TCString.
 function FileNameToCStr(const S: string): TCString;
 
+// Percent-encodes S as a URL component: every UTF-8 byte except the unreserved
+// characters A-Z a-z 0-9 - . _ ~ becomes %XX (uppercase hex). Spaces become %20.
+function UrlEncode(const S: TCString): TCString;
+
+// Text for an "array of const" element (strings, integers, Int64, Boolean, chars).
+// Returns False for types that have no sensible text (objects, floats, ...).
+// String elements are taken to be TCStrings.
+function VarRecToCStr(const V: TVarRec; out AText: TCString): Boolean;
+
 implementation
 
 function CStrToUtf8(const S: TCString): TUtf8Bytes;
@@ -76,6 +88,45 @@ begin
 {$ELSE}
   Result := UTF8Encode(WideString(S));
 {$ENDIF}
+end;
+
+function UrlEncode(const S: TCString): TCString;
+var
+  Bytes: TUtf8Bytes;
+  I: Integer;
+  B: Byte;
+begin
+  Bytes := CStrToUtf8(S);
+  Result := '';
+  for I := 1 to Length(Bytes) do
+  begin
+    B := Byte(Bytes[I]);
+    if (B in [Ord('A')..Ord('Z'), Ord('a')..Ord('z'), Ord('0')..Ord('9')]) or
+       (B in [Ord('-'), Ord('.'), Ord('_'), Ord('~')]) then
+      Result := Result + Char(B)
+    else
+      Result := Result + '%' + IntToHex(B, 2);
+  end;
+end;
+
+function VarRecToCStr(const V: TVarRec; out AText: TCString): Boolean;
+begin
+  Result := True;
+  case V.VType of
+    vtInteger:    AText := IntToStr(V.VInteger);
+    vtInt64:      AText := IntToStr(V.VInt64^);
+    vtBoolean:    if V.VBoolean then AText := 'true' else AText := 'false';
+    vtChar:       AText := Char(V.VChar);
+    vtString:     AText := V.VString^;
+    vtAnsiString: AText := AnsiString(V.VAnsiString);
+    vtPChar:      AText := V.VPChar;
+{$IFDEF CASTALIA_MODERN}
+    vtUnicodeString: AText := UnicodeString(V.VUnicodeString);
+{$ENDIF}
+    vtWideString: AText := Utf8ToCStr(UTF8Encode(WideString(V.VWideString)));
+  else
+    Result := False;
+  end;
 end;
 
 function CStrToFileName(const S: TCString): string;

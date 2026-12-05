@@ -77,6 +77,8 @@ type
       False: the action should then simply Exit. }
     function Bind(ATarget: TObject; const AAllowed: TCString): Boolean;
 
+    { URL of a named route: UrlFor('todos.show', ['id', 5]). }
+    function UrlFor(const AName: TCString; const AParams: array of const): TCString;
     procedure Respond(AStatus: Integer; const AJson: TCString);
     procedure Created(const ALocation, AJson: TCString);
     procedure NoContent;
@@ -213,6 +215,12 @@ begin
   finally
     Errors.Free;
   end;
+end;
+
+function TCastaliaController.UrlFor(const AName: TCString;
+  const AParams: array of const): TCString;
+begin
+  Result := FRequest.UrlFor(AName, AParams);
 end;
 
 procedure TCastaliaController.Respond(AStatus: Integer; const AJson: TCString);

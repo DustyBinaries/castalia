@@ -5,7 +5,7 @@ unit TodoController;
   A new controller object is created for every request, so Id (and any other field) is
   per-request state.
 
-  Registered with one line:   Router.Resource('/api/todos', TTodoController);
+  Registered with one line:   Router.Resource('/api/todos', TTodoController, 'todos', 'int:1..');
   which maps  Index GET /  |  Show GET /:id  |  Store POST /  |
               Update PUT and PATCH /:id  |  Delete DELETE /:id.
 
@@ -35,7 +35,6 @@ type
   private
     FId: Integer;
     function Todos: ITodoStore;
-    function RequireId: Integer;
     { Adds "title=<message>" to AErrors if ATitle is not an acceptable title. }
     procedure CheckTitle(const ATitle, AEmptyMessage: TCString; AErrors: TStrings);
   published
@@ -55,13 +54,6 @@ implementation
 function TTodoController.Todos: ITodoStore;
 begin
   Require(ITodoStore, Result);
-end;
-
-function TTodoController.RequireId: Integer;
-begin
-  { a non-numeric id already answered 400 during route binding }
-  if FId < 1 then Fail(400, 'Invalid id');
-  Result := FId;
 end;
 
 procedure TTodoController.CheckTitle(const ATitle, AEmptyMessage: TCString;
@@ -99,7 +91,7 @@ procedure TTodoController.Show;
 var
   Item: TTodoItem;
 begin
-  if not Todos.Find(RequireId, Item) then
+  if not Todos.Find(FId, Item) then
     Fail(404, 'Todo not found');
   Respond(200, '{"data":' + TodoToJson(Item) + '}');
 end;
@@ -123,7 +115,7 @@ begin
       Exit;
     end;
     Item := Todos.Add(Dto.Title);
-    Created('/api/todos/' + IntToStr(Item.Id), '{"data":' + TodoToJson(Item) + '}');
+    Created(UrlFor('todos.show', ['id', Item.Id]), '{"data":' + TodoToJson(Item) + '}');
   finally
     Errors.Free;
     Dto.Free;
@@ -138,7 +130,7 @@ var
   Item: TTodoItem;
   TodoId: Integer;
 begin
-  TodoId := RequireId;
+  TodoId := FId;
   Dto := TTodoInput.Create;
   Errors := TStringList.Create;
   try
@@ -168,7 +160,7 @@ end;
 
 procedure TTodoController.Delete;
 begin
-  if not Todos.Remove(RequireId) then
+  if not Todos.Remove(FId) then
     Fail(404, 'Todo not found');
   NoContent;
 end;

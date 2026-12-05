@@ -4,8 +4,10 @@ program CastaliaUsersApi;
 
 uses
   SysUtils,
+  CastaliaStrings in '..\..\src\CastaliaStrings.pas',
   CastaliaJson in '..\..\src\CastaliaJson.pas',
   CastaliaHttp in '..\..\src\CastaliaHttp.pas',
+  CastaliaRouteConstraints in '..\..\src\CastaliaRouteConstraints.pas',
   CastaliaRouter in '..\..\src\CastaliaRouter.pas',
   CastaliaApp in '..\..\src\CastaliaApp.pas',
   UserController in 'UserController.pas',

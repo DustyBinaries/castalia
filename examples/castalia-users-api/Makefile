@@ -21,7 +21,7 @@ BUILD     = build
 DCCFLAGS  = -Q -N$(BUILD) -E$(BUILD) -U"$(SRC);$(INDY);$(JSON4D)" -I"$(SRC);$(ACBRINC)"
 
 FRAMEWORK = $(SRC)\Castalia.inc $(SRC)\CastaliaApp.pas $(SRC)\CastaliaHttp.pas \
-            $(SRC)\CastaliaJson.pas $(SRC)\CastaliaRouter.pas
+            $(SRC)\CastaliaJson.pas $(SRC)\CastaliaStrings.pas $(SRC)\CastaliaRouteConstraints.pas $(SRC)\CastaliaRouter.pas
 
 all: $(BUILD)\CastaliaUsersApi.exe
 
