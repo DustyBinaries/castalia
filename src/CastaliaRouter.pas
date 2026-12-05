@@ -14,6 +14,35 @@ type
   TMiddlewareProc = procedure(Req: TCastaliaRequest; Res: TCastaliaResponse;
     var Proceed: Boolean) of object;
 
+  { The rest of the pipeline, handed to an IMiddleware. }
+  IMiddlewareNext = interface
+    ['{6F1D5C2A-3B7E-4A90-9C41-2E8D7A5B0C11}']
+    { Runs the next middleware, or the matched route's handler after the last one.
+      Calling it more than once does nothing the second time. Call it only while
+      Handle is running: the request and response are gone afterwards. }
+    procedure Run;
+  end;
+
+  { Middleware as an object. Unlike a TMiddlewareProc it wraps the rest of the
+    pipeline, so it can act before AND after it:
+
+      procedure TTimer.Handle(Req; Res; Next: IMiddlewareNext);
+      begin
+        T := GetTickCount;
+        Next.Run;                       // route handler and inner middleware
+        Res.SetHeader('X-Time', IntToStr(GetTickCount - T));
+      end;
+
+    Not calling Next.Run stops the pipeline (write a response first). An exception
+    leaves Handle exactly as it leaves any handler: the app turns it into a 500.
+    Hold the object through the interface (TInterfacedObject); the router keeps a
+    reference. Handle runs on many threads at once: keep no request state in fields. }
+  IMiddleware = interface
+    ['{6F1D5C2A-3B7E-4A90-9C41-2E8D7A5B0C12}']
+    procedure Handle(Req: TCastaliaRequest; Res: TCastaliaResponse;
+      Next: IMiddlewareNext);
+  end;
+
   TCastaliaRouter = class;
 
   TRoute = class
@@ -59,14 +88,35 @@ type
     FRoutes: TObjectList;
     FControllerRoutes: TObjectList;   { TControllerRoute adapters, owned }
     FNamed: TStringList;              { route name -> TRoute (not owned) }
-    FMiddleware: array of TMiddlewareProc;
+    FMiddleware: TObjectList;         { TMiddlewareEntry, owned }
     FPrefix: TCString;
     FPrefixStack: TStringList;
+    FFrozen: Boolean;
+    FIndexKeys: TStringList;          { lower-cased first literal segment -> TList }
+    FIndexDefault: TList;             { routes whose first segment is a :param or *wild }
     function FindNamed(const AName: TCString): TRoute;
+    procedure RunFrom(AIndex: Integer; Req: TCastaliaRequest; Res: TCastaliaResponse);
+    procedure RouteRequest(Req: TCastaliaRequest; Res: TCastaliaResponse);
+    procedure CheckNotFrozen(const AWhat: TCString);
+    function CandidatesFor(const APath: TCString): TList;
   public
     constructor Create;
     destructor Destroy; override;
+    { Middleware runs for every request, in registration order, before the route is
+      matched. Use takes a procedure that stops the pipeline with Proceed := False;
+      UseMiddleware takes an IMiddleware object that wraps the rest of it (see
+      IMiddleware): Router.UseMiddleware(TTimer.Create). Both raise ERouteError once
+      the router is frozen (and for nil). }
     procedure Use(AMiddleware: TMiddlewareProc);
+    procedure UseMiddleware(AMiddleware: IMiddleware);
+    { Locks the route table and builds a lookup index so Dispatch only tries the
+      routes that can match the first path segment (the routes with a literal first
+      segment equal to the request's, plus the ones that start with a :param or
+      *wildcard), still in registration order, so the matching rules do not change.
+      After Freeze, Add/Use/Group raise ERouteError. TCastaliaApp.Start freezes the
+      router. Safe to call twice. }
+    procedure Freeze;
+    property Frozen: Boolean read FFrozen;
     procedure Group(const APrefix: TCString);
     procedure EndGroup;
 
@@ -132,6 +182,44 @@ type
   end;
 
 implementation
+
+type
+  TMiddlewareEntry = class
+  public
+    Proc: TMiddlewareProc;
+    Intf: IMiddleware;
+  end;
+
+  { One per request and middleware: the "Next" the middleware is handed. }
+  TPipelineStep = class(TInterfacedObject, IMiddlewareNext)
+  private
+    FRouter: TCastaliaRouter;
+    FReq: TCastaliaRequest;
+    FRes: TCastaliaResponse;
+    FIndex: Integer;
+    FRan: Boolean;
+  public
+    constructor Create(ARouter: TCastaliaRouter; AIndex: Integer;
+      AReq: TCastaliaRequest; ARes: TCastaliaResponse);
+    procedure Run;
+  end;
+
+constructor TPipelineStep.Create(ARouter: TCastaliaRouter; AIndex: Integer;
+  AReq: TCastaliaRequest; ARes: TCastaliaResponse);
+begin
+  inherited Create;
+  FRouter := ARouter;
+  FIndex := AIndex;
+  FReq := AReq;
+  FRes := ARes;
+end;
+
+procedure TPipelineStep.Run;
+begin
+  if FRan then Exit;
+  FRan := True;
+  FRouter.RunFrom(FIndex, FReq, FRes);
+end;
 
 procedure SplitPath(const S: TCString; Parts: TStrings);
 var
@@ -375,10 +463,19 @@ begin
   FControllerRoutes := TObjectList.Create(True);
   FNamed := TStringList.Create;
   FPrefixStack := TStringList.Create;
+  FMiddleware := TObjectList.Create(True);
 end;
 
 destructor TCastaliaRouter.Destroy;
+var
+  I: Integer;
 begin
+  if FIndexKeys <> nil then
+    for I := 0 to FIndexKeys.Count - 1 do
+      FIndexKeys.Objects[I].Free;
+  FIndexKeys.Free;
+  FIndexDefault.Free;
+  FMiddleware.Free;
   FPrefixStack.Free;
   FNamed.Free;
   FRoutes.Free;
@@ -386,14 +483,106 @@ begin
   inherited Destroy;
 end;
 
-procedure TCastaliaRouter.Use(AMiddleware: TMiddlewareProc);
+procedure TCastaliaRouter.CheckNotFrozen(const AWhat: TCString);
 begin
-  SetLength(FMiddleware, Length(FMiddleware) + 1);
-  FMiddleware[High(FMiddleware)] := AMiddleware;
+  if FFrozen then
+    raise ERouteError.Create(AWhat + ': the router is frozen (register routes and ' +
+      'middleware before TCastaliaApp.Start)');
+end;
+
+procedure TCastaliaRouter.Use(AMiddleware: TMiddlewareProc);
+var
+  E: TMiddlewareEntry;
+begin
+  CheckNotFrozen('Use');
+  if not Assigned(AMiddleware) then
+    raise ERouteError.Create('Use: middleware is nil');
+  E := TMiddlewareEntry.Create;
+  E.Proc := AMiddleware;
+  FMiddleware.Add(E);
+end;
+
+procedure TCastaliaRouter.UseMiddleware(AMiddleware: IMiddleware);
+var
+  E: TMiddlewareEntry;
+begin
+  CheckNotFrozen('UseMiddleware');
+  if AMiddleware = nil then
+    raise ERouteError.Create('UseMiddleware: middleware is nil');
+  E := TMiddlewareEntry.Create;
+  E.Intf := AMiddleware;
+  FMiddleware.Add(E);
+end;
+
+{ The first non-empty segment of a path ('' for the root), as SplitPath sees it. }
+function FirstSegment(const APath: TCString): TCString;
+var
+  I, Start: Integer;
+begin
+  Start := 1;
+  while (Start <= Length(APath)) and (APath[Start] = '/') do
+    Inc(Start);
+  I := Start;
+  while (I <= Length(APath)) and (APath[I] <> '/') do
+    Inc(I);
+  Result := Copy(APath, Start, I - Start);
+end;
+
+{ True when ARoute starts with a :param or *wildcard (it can match any first segment).
+  Otherwise ALiteral is its first segment ('' for the root route). }
+function StartsDynamic(ARoute: TRoute; out ALiteral: TCString): Boolean;
+begin
+  ALiteral := '';
+  Result := False;
+  if ARoute.FSegments.Count = 0 then Exit;
+  ALiteral := ARoute.FSegments[0];
+  Result := (ALiteral <> '') and (ALiteral[1] in [':', '*']);
+end;
+
+procedure TCastaliaRouter.Freeze;
+var
+  I, K: Integer;
+  Seg: TCString;
+  L: TList;
+begin
+  if FFrozen then Exit;
+  FIndexKeys := TStringList.Create;
+  FIndexKeys.Sorted := True;
+  FIndexKeys.Duplicates := dupIgnore;
+  FIndexDefault := TList.Create;
+  { distinct literal first segments ('' = the root route); the index is keyed
+    case-insensitively, a superset of what the case-sensitive Match then accepts }
+  for I := 0 to FRoutes.Count - 1 do
+    if not StartsDynamic(TRoute(FRoutes[I]), Seg) then
+      FIndexKeys.Add(LowerCase(Seg))
+    else
+      FIndexDefault.Add(Pointer(I));
+  { a key's list: every route that could match it, in registration order }
+  for K := 0 to FIndexKeys.Count - 1 do
+  begin
+    L := TList.Create;
+    FIndexKeys.Objects[K] := L;
+    for I := 0 to FRoutes.Count - 1 do
+      if StartsDynamic(TRoute(FRoutes[I]), Seg) or (LowerCase(Seg) = FIndexKeys[K]) then
+        L.Add(Pointer(I));
+  end;
+  FFrozen := True;
+end;
+
+function TCastaliaRouter.CandidatesFor(const APath: TCString): TList;
+var
+  K: Integer;
+begin
+  K := FIndexKeys.IndexOf(LowerCase(FirstSegment(APath)));
+  if K >= 0 then
+    Result := TList(FIndexKeys.Objects[K])
+  else
+    Result := FIndexDefault;
 end;
 
 procedure TCastaliaRouter.Group(const APrefix: TCString);
 begin
+  CheckNotFrozen('Group');
   FPrefixStack.Add(FPrefix);
   FPrefix := FPrefix + APrefix;
 end;
@@ -420,6 +609,7 @@ end;
 function TCastaliaRouter.Add(const AMethod, APattern: TCString;
   AHandler: TRouteHandler): TRoute;
 begin
+  CheckNotFrozen('Add ' + APattern);
   Result := TRoute.Create(AMethod, FPrefix + APattern, AHandler);
   Result.FRouter := Self;
   FRoutes.Add(Result);
@@ -609,25 +799,60 @@ begin
 end;
 
 procedure TCastaliaRouter.Dispatch(Req: TCastaliaRequest; Res: TCastaliaResponse);
-var
-  I: Integer;
-  Route: TRoute;
-  Proceed, PathMatched: Boolean;
-  Allow: TCString;
 begin
   Req.Urls := Self;
-  Proceed := True;
-  for I := 0 to High(FMiddleware) do
-  begin
-    FMiddleware[I](Req, Res, Proceed);
-    if not Proceed then Exit;
-  end;
+  RunFrom(0, Req, Res);
+end;
 
+procedure TCastaliaRouter.RunFrom(AIndex: Integer; Req: TCastaliaRequest;
+  Res: TCastaliaResponse);
+var
+  E: TMiddlewareEntry;
+  Proceed: Boolean;
+begin
+  if AIndex >= FMiddleware.Count then
+  begin
+    RouteRequest(Req, Res);
+    Exit;
+  end;
+  E := TMiddlewareEntry(FMiddleware[AIndex]);
+  if Assigned(E.Proc) then
+  begin
+    Proceed := True;
+    E.Proc(Req, Res, Proceed);
+    if Proceed then
+      RunFrom(AIndex + 1, Req, Res);
+  end
+  else
+    E.Intf.Handle(Req, Res, TPipelineStep.Create(Self, AIndex + 1, Req, Res));
+end;
+
+procedure TCastaliaRouter.RouteRequest(Req: TCastaliaRequest; Res: TCastaliaResponse);
+var
+  I, N: Integer;
+  Route: TRoute;
+  Candidates: TList;
+  PathMatched: Boolean;
+  Allow: TCString;
+begin
   PathMatched := False;
   Allow := '';
-  for I := 0 to FRoutes.Count - 1 do
+  if FFrozen then
   begin
-    Route := TRoute(FRoutes[I]);
+    Candidates := CandidatesFor(Req.Path);
+    N := Candidates.Count;
+  end
+  else
+  begin
+    Candidates := nil;
+    N := FRoutes.Count;
+  end;
+  for I := 0 to N - 1 do
+  begin
+    if Candidates <> nil then
+      Route := TRoute(FRoutes[Integer(Candidates[I])])
+    else
+      Route := TRoute(FRoutes[I]);
     Req.RouteParams.Clear;
     if Route.Match(Req.Path, Req.RouteParams) then
     begin

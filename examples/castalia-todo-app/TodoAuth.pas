@@ -17,7 +17,7 @@ interface
 
 uses
   SysUtils, CastaliaStrings, CastaliaHttp, CastaliaRouter, CastaliaApp,
-  CastaliaSession, CastaliaCsrf, CastaliaAuth, CastaliaGlassBead;
+  CastaliaSession, CastaliaCsrf, CastaliaAuth, CastaliaGlassBead, CastaliaViews;
 
 type
   TTodoAuth = class
@@ -81,10 +81,8 @@ procedure TTodoAuth.RenderView(Req: TCastaliaRequest; Res: TCastaliaResponse;
 begin
   AData.SetStr('csrf', FCsrf.Token(Req));
   AData.SetStr('csrf_field', FCsrf.HiddenField(Req));
-  Res.Status := AStatus;
-  Res.ContentType := 'text/html; charset=utf-8';
+  RespondView(Res, FViews, AView, AData, AStatus);
   Res.SetHeader('Cache-Control', 'no-store');       { pages carry a session token }
-  Res.Body := FViews.Render(AView, AData);
 end;
 
 procedure TTodoAuth.ShowForm(Req: TCastaliaRequest; Res: TCastaliaResponse;

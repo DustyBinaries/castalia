@@ -6,8 +6,9 @@ actually built.
 
 | Page | Unit | What it covers |
 |------|------|----------------|
-| [HTTP layer](http.md) | `CastaliaHttp`, `CastaliaApp` | request/response types, `EHttpError`, the Indy-backed app, built-in middleware |
-| [Router and middleware](router.md) | `CastaliaRouter` | verbs, `:param` paths, groups, the middleware pipeline |
+| [HTTP layer](http.md) | `CastaliaHttp`, `CastaliaApp`, `CastaliaMultipart`, `CastaliaGzip`, `CastaliaViews` | request/response types, `EHttpError`, the Indy-backed app, error pages, uploads (multipart), gzip, body limits and timeouts, built-in middleware |
+| [Router and middleware](router.md) | `CastaliaRouter` | verbs, `:param` paths, groups, the middleware pipeline (`Proceed` procedures and `IMiddleware` with `Next`), freezing the route table |
+| [Hosting as a Windows Service](service.md) | `CastaliaService` | one exe as console program or Windows Service: `-install`, `-uninstall`, `-console` |
 | [Cookies and sessions](sessions.md) | `CastaliaCookies`, `CastaliaSession`, `CastaliaCrypto` | signed cookies, memory/file session stores, flash messages, session middleware |
 | [Authentication and CSRF](auth.md) | `CastaliaPassword`, `CastaliaCsrf`, `CastaliaAuth` | PBKDF2 password hashes, login/logout, protected paths, login throttle, CSRF tokens |
 | [Glass Bead templates](glassbead.md) | `CastaliaGlassBead` | `{{ }}` output, `@if`/`@foreach`, layouts (`@extends`/`@section`/`@yield`), `@include`, view engine, filters, auto-escaping, errors with line numbers |
@@ -24,6 +25,7 @@ actually built.
 
 | Example | Shows |
 |---------|-------|
+| [`examples/castalia-hello`](../examples/castalia-hello/README.md) | hello world as a console program **and** a Windows Service, an upload form, gzip |
 | [`examples/castalia-users-api`](../examples/castalia-users-api/README.md) | REST resource controller, middleware (CORS, API key), in-memory data |
 | [`examples/castalia-todo-app`](../examples/castalia-todo-app/README.md) | a todo list stored in a JSON file, with login, CSRF and Glass Bead pages (layout, include): config, container, router, sessions, JSON |
 

@@ -32,18 +32,18 @@
 - [ ] **Exit:** the whole core compiles on D7 and a modern Delphi, with unit tests passing
 
 ## Phase 1: HTTP kernel
-- [ ] `IRequest`/`IResponse` over Indy: headers, query, form, multipart, JSON body, cookies, uploads
-- [ ] Response helpers: `Json`, `Redirect`, `View`, `Download`, status codes
-- [ ] Static file serving, gzip, keep-alive tuning
-- [ ] Exception handler producing proper 404/500 pages
-- [ ] **Exit:** a "Hello World" server runs as a console app and as a Windows Service
+- [x] `IRequest`/`IResponse` over Indy: headers, query, form, multipart, JSON body, cookies, uploads (as `TCastaliaRequest`/`TCastaliaResponse`: `Input`, `UploadedFile`, `RawBody`; `docs/http.md`)
+- [x] Response helpers: `Json`, `Redirect`, `View` (`RespondView`), `Download`, `Html`, `Text`, status codes
+- [x] Static file serving, gzip (responses; static files left to nginx/Caddy), keep-alive tuning (`KeepAlive`, `ReadTimeoutMs`, `MaxConnections`, `MaxBodyBytes`)
+- [x] Exception handler producing proper 404/500 pages (HTML for browsers, JSON for APIs, `OnRenderError`, `ErrorViews`, `Debug`)
+- [ ] **Exit:** a "Hello World" server runs as a console app and as a Windows Service (`examples/castalia-hello`, `docs/service.md`: console mode is verified; registering and starting the real service needs an elevated prompt and has not been run yet)
 
 ## Phase 2: Routing, middleware, controllers
 - [x] Router: verbs, parameters (`/users/:id`), constraints, named routes, groups, prefixes
-- [ ] Middleware pipeline (`IMiddleware.Handle(Request, Next)`)
+- [x] Middleware pipeline (`IMiddleware.Handle(Req, Res, Next)` next to the `Proceed` procedures; `Router.UseMiddleware`)
 - [x] Controllers with published actions and automatic parameter binding (Delphi 7 form: published `procedure Name;` actions, route parameters bound into published properties, body fields via allowlisted `Bind`; see `docs/controllers.md`)
-- [ ] Route caching so the table isn't rebuilt on every start
-- [ ] **Exit:** a small REST API works end-to-end with auth middleware
+- [x] Route caching so the table isn't rebuilt on every start (routes are registered in code, so: `Router.Freeze`, a first-segment lookup index that also locks the table; called by `App.Start`)
+- [x] **Exit:** a small REST API works end-to-end with auth middleware (`examples/castalia-users-api`, `tests/TestUsersApi.pas`)
 
 ## Phase 3: Glass Bead (templating)
 - [x] **Lexer, parser, AST, then an interpreter**, with no runtime Pascal compilation (`CastaliaGlassBead`, `docs/glassbead.md`)

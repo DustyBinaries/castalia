@@ -5,8 +5,8 @@ unit CastaliaHttp;
 interface
 
 uses
-  Classes, SysUtils, IdCustomHTTPServer, CastaliaStrings,
-  CastaliaContainer, CastaliaCookies;
+  Classes, SysUtils, Contnrs, IdCustomHTTPServer, CastaliaStrings,
+  CastaliaContainer, CastaliaCookies, CastaliaMultipart;
 
 type
   { Raise from anywhere in a handler to produce a JSON error response. }
@@ -50,10 +50,18 @@ type
     FCookies: TStringList;
     FSession: TCastaliaSessionBase;
     FFormNames, FFormValues: TStringList;
+    FRaw: TUtf8Bytes;
+    FRawLoaded: Boolean;
+    FParts: TObjectList;          { TMultipartPart, owned: the parsed multipart body }
+    FJsonFields: TStringList;
+    FJsonState: Integer;          { 0 = not tried, 1 = parsed, 2 = not flat JSON }
     function GetMethod: TCString;
     function GetPath: TCString;
     function GetBody: TCString;
+    function GetRawBody: TUtf8Bytes;
     procedure SetSession(AValue: TCastaliaSessionBase);
+    procedure LoadMultipart;
+    function JsonField(const AName: TCString; out AValue: TCString): Boolean;
   public
     constructor Create(AInfo: TIdHTTPRequestInfo); overload;
     { Builds a request without Indy (for tests). AHeaders/AQuery are Name=Value lines. }
@@ -72,12 +80,37 @@ type
       ADefault if absent or the body is some other content type. The first occurrence
       of a name wins; names are case-sensitive. }
     function Form(const AName: TCString; const ADefault: TCString = ''): TCString;
+    { The media type of the body, lower-cased and without parameters
+      ('application/json'), '' if the request has none. }
+    function ContentType: TCString;
+    { True for application/json and +json types. }
+    function IsJson: Boolean;
+    { True when the client prefers an HTML page to JSON: its Accept header lists
+      text/html and does not list application/json before it. A browser navigation
+      does; curl ("*/*") and fetch/XHR code asking for JSON do not. }
+    function WantsHtml: Boolean;
+    { A request value by name, wherever it came in: a field of a flat JSON body (when
+      the content type is JSON), else a form field (urlencoded or multipart), else the
+      query string. ADefault if none has it. Sending a JSON body that is not a flat
+      object is a 400 (EHttpError) the first time this is asked. }
+    function Input(const AName: TCString; const ADefault: TCString = ''): TCString;
+    { Uploaded files of a multipart/form-data body (the form must use
+      enctype="multipart/form-data"). Nil / 0 when there are none or the body is some
+      other type. A malformed multipart body is a 400 and too many parts a 413
+      (EHttpError, raised by the first call). The files live in memory until the
+      request ends; their size is bounded by TCastaliaApp.MaxBodyBytes. See
+      CastaliaMultipart for what to trust (nothing the client names). }
+    function UploadedFile(const AFieldName: TCString): TUploadedFile;
+    function UploadCount: Integer;
+    function UploadAt(AIndex: Integer): TUploadedFile;
     { The session of this request, nil unless the session middleware ran. The
       request owns it and frees it. }
     property Session: TCastaliaSessionBase read FSession write SetSession;
     property Method: TCString read GetMethod;
     property Path: TCString read GetPath;
     property Body: TCString read GetBody;
+    { The body bytes exactly as received (binary-safe). }
+    property RawBody: TUtf8Bytes read GetRawBody;
     property RouteParams: TStringList read FRouteParams;
     { Request-scoped services. Set by TCastaliaApp for the duration of the
       request (owned by the app, not the request); nil for bare test requests. }
@@ -97,6 +130,11 @@ type
     FContentType: TCString;
     FHeaders: TStringList;
     FFilePath: string;       { an OS file name (see CStrToFileName), not UTF-8 text }
+    FRaw: TUtf8Bytes;        { binary body, used instead of FBody when FHasRaw }
+    FHasRaw: Boolean;
+    FErrorMessage: TCString;
+    procedure ResetPayload;
+    procedure SetBody(const AValue: TCString);
   public
     constructor Create;
     destructor Destroy; override;
@@ -119,6 +157,22 @@ type
       status 200 and the content type. If the file cannot be opened when the
       response is written, the client gets a 404 JSON error instead. }
     procedure SendFile(const AFileName: string; const AContentType: TCString);
+    { SendFile that makes the browser save the file instead of showing it
+      (Content-Disposition: attachment). ADownloadName is the name offered to the
+      user; it is cleaned (no path, quotes or control characters) and sent both as
+      a plain ASCII fallback and as UTF-8 (RFC 6266). X-Content-Type-Options: nosniff
+      is added. Pass AContentType '' for application/octet-stream. }
+    procedure Download(const AFileName: string; const ADownloadName: TCString;
+      const AContentType: TCString = '');
+    { Sets a binary body (not text: nothing is re-encoded). AContentType '' keeps the
+      current content type. }
+    procedure SetBodyBytes(const ABytes: TUtf8Bytes; const AContentType: TCString = '');
+    { The body as bytes: what SetBodyBytes stored, else Body as UTF-8. Empty for a
+      file response. }
+    function BodyBytes: TUtf8Bytes;
+    { An HTML or plain-text response (UTF-8). }
+    procedure Html(AStatus: Integer; const AHtml: TCString);
+    procedure Text(AStatus: Integer; const AText: TCString);
     procedure Json(AStatus: Integer; const AJson: TCString);
     procedure Error(AStatus: Integer; const AMessage: TCString);
     procedure NoContent;
@@ -130,10 +184,17 @@ type
     procedure Redirect(const ALocation: TCString; AStatus: Integer = 303);
     procedure WriteTo(AInfo: TIdHTTPResponseInfo);
     property Status: Integer read FStatus write FStatus;
-    property Body: TCString read FBody write FBody;
+    property Body: TCString read FBody write SetBody;
     property ContentType: TCString read FContentType write FContentType;
     property FilePath: string read FFilePath;
+    { The message of the last Error call that is still the response ('' once anything
+      else replaced it): lets the app swap its JSON error for an error page. }
+    property ErrorMessage: TCString read FErrorMessage;
   end;
+
+{ The standard reason phrase of an HTTP status ('Not Found' for 404); 'Error' for
+  one that has none here. }
+function HttpStatusText(AStatus: Integer): TCString;
 
 { True when APath is APrefix itself or lies below it ('/admin' covers '/admin' and
   '/admin/users' but not '/administrator'). A prefix of '' or '/' covers every path.
@@ -144,6 +205,40 @@ implementation
 
 uses
   CastaliaJson;
+
+function HttpStatusText(AStatus: Integer): TCString;
+begin
+  case AStatus of
+    200: Result := 'OK';
+    201: Result := 'Created';
+    204: Result := 'No Content';
+    301: Result := 'Moved Permanently';
+    302: Result := 'Found';
+    303: Result := 'See Other';
+    304: Result := 'Not Modified';
+    307: Result := 'Temporary Redirect';
+    400: Result := 'Bad Request';
+    401: Result := 'Unauthorized';
+    403: Result := 'Forbidden';
+    404: Result := 'Not Found';
+    405: Result := 'Method Not Allowed';
+    408: Result := 'Request Timeout';
+    409: Result := 'Conflict';
+    410: Result := 'Gone';
+    411: Result := 'Length Required';
+    413: Result := 'Payload Too Large';
+    415: Result := 'Unsupported Media Type';
+    422: Result := 'Unprocessable Content';
+    429: Result := 'Too Many Requests';
+    500: Result := 'Internal Server Error';
+    501: Result := 'Not Implemented';
+    502: Result := 'Bad Gateway';
+    503: Result := 'Service Unavailable';
+    504: Result := 'Gateway Timeout';
+  else
+    Result := 'Error';
+  end;
+end;
 
 function PathIsUnder(const APath, APrefix: TCString): Boolean;
 var
@@ -193,6 +288,8 @@ end;
 
 destructor TCastaliaRequest.Destroy;
 begin
+  FJsonFields.Free;
+  FParts.Free;
   FSession.Free;
   FFormValues.Free;
   FFormNames.Free;
@@ -219,25 +316,34 @@ begin
     Result := FInfo.Document;
 end;
 
-function TCastaliaRequest.GetBody: TCString;
-var
-  Raw: TUtf8Bytes;
+function TCastaliaRequest.GetRawBody: TUtf8Bytes;
 begin
-  if not FBodyLoaded then
+  if not FRawLoaded then
   begin
-    FBodyLoaded := True;
-    if Assigned(FInfo.PostStream) and (FInfo.PostStream.Size > 0) then
+    FRawLoaded := True;
+    if FMemory then
+      FRaw := CStrToUtf8(FBody)
+    else if Assigned(FInfo.PostStream) and (FInfo.PostStream.Size > 0) then
     begin
-      { read raw bytes, then decode UTF-8 -> TCString at the edge }
       FInfo.PostStream.Position := 0;
-      SetLength(Raw, FInfo.PostStream.Size);
-      FInfo.PostStream.ReadBuffer(Raw[1], Length(Raw));
-      FBody := Utf8ToCStr(Raw);
+      SetLength(FRaw, FInfo.PostStream.Size);
+      FInfo.PostStream.ReadBuffer(FRaw[1], Length(FRaw));
     end
     else if FInfo.FormParams <> '' then
       { Indy reads an application/x-www-form-urlencoded body itself, keeps it (still
         percent-encoded) in FormParams and frees PostStream, so the body lives here }
-      FBody := Utf8ToCStr(TUtf8Bytes(FInfo.FormParams));
+      FRaw := TUtf8Bytes(FInfo.FormParams);
+  end;
+  Result := FRaw;
+end;
+
+function TCastaliaRequest.GetBody: TCString;
+begin
+  if not FBodyLoaded then
+  begin
+    FBodyLoaded := True;
+    { read raw bytes, then decode UTF-8 -> TCString at the edge }
+    FBody := Utf8ToCStr(GetRawBody);
   end;
   Result := FBody;
 end;
@@ -284,8 +390,17 @@ begin
   begin
     FFormNames := TStringList.Create;
     FFormValues := TStringList.Create;
-    if SameText(Copy(Trim(Header('Content-Type')), 1, 33),
-        'application/x-www-form-urlencoded') then
+    if ContentType = 'multipart/form-data' then
+    begin
+      LoadMultipart;
+      for I := 0 to FParts.Count - 1 do
+        if not TMultipartPart(FParts[I]).IsFile then
+        begin
+          FFormNames.Add(TMultipartPart(FParts[I]).FieldName);
+          FFormValues.Add(TMultipartPart(FParts[I]).Text);
+        end;
+    end
+    else if ContentType = 'application/x-www-form-urlencoded' then
     begin
       Body := GetBody;
       while Body <> '' do
@@ -312,6 +427,144 @@ begin
       Result := FFormValues[I];
       Exit;
     end;
+end;
+
+function TCastaliaRequest.ContentType: TCString;
+var
+  P: Integer;
+begin
+  Result := LowerCase(Trim(Header('Content-Type')));
+  P := Pos(';', Result);
+  if P > 0 then
+    Result := Trim(Copy(Result, 1, P - 1));
+end;
+
+function TCastaliaRequest.IsJson: Boolean;
+var
+  T: TCString;
+begin
+  T := ContentType;
+  Result := (T = 'application/json') or
+    ((Length(T) > 5) and (Copy(T, Length(T) - 4, 5) = '+json'));
+end;
+
+function TCastaliaRequest.WantsHtml: Boolean;
+var
+  A: TCString;
+  H, J: Integer;
+begin
+  A := LowerCase(Header('Accept'));
+  H := Pos('text/html', A);
+  J := Pos('application/json', A);
+  Result := (H > 0) and ((J = 0) or (J > H));
+end;
+
+procedure TCastaliaRequest.LoadMultipart;
+var
+  Boundary: TCString;
+begin
+  if FParts <> nil then Exit;
+  FParts := TObjectList.Create(True);
+  Boundary := MultipartBoundary(Header('Content-Type'));
+  if Boundary = '' then
+    raise EHttpError.Create(400, 'Multipart body has no boundary');
+  try
+    ParseMultipart(GetRawBody, Boundary, FParts);
+  except
+    on E: EMultipartTooMany do
+      raise EHttpError.Create(413, 'Too many form parts');
+    on E: EMultipartError do
+      raise EHttpError.Create(400, 'Malformed multipart body: ' + E.Message);
+  end;
+end;
+
+function TCastaliaRequest.UploadedFile(const AFieldName: TCString): TUploadedFile;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if ContentType <> 'multipart/form-data' then Exit;
+  LoadMultipart;
+  for I := 0 to FParts.Count - 1 do
+    if TMultipartPart(FParts[I]).IsFile and
+       (TMultipartPart(FParts[I]).FieldName = AFieldName) then
+    begin
+      Result := TMultipartPart(FParts[I]);
+      Exit;
+    end;
+end;
+
+function TCastaliaRequest.UploadCount: Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  if ContentType <> 'multipart/form-data' then Exit;
+  LoadMultipart;
+  for I := 0 to FParts.Count - 1 do
+    if TMultipartPart(FParts[I]).IsFile then
+      Inc(Result);
+end;
+
+function TCastaliaRequest.UploadAt(AIndex: Integer): TUploadedFile;
+var
+  I, N: Integer;
+begin
+  Result := nil;
+  if ContentType <> 'multipart/form-data' then Exit;
+  LoadMultipart;
+  N := 0;
+  for I := 0 to FParts.Count - 1 do
+    if TMultipartPart(FParts[I]).IsFile then
+    begin
+      if N = AIndex then
+      begin
+        Result := TMultipartPart(FParts[I]);
+        Exit;
+      end;
+      Inc(N);
+    end;
+end;
+
+function TCastaliaRequest.JsonField(const AName: TCString; out AValue: TCString): Boolean;
+begin
+  if FJsonState = 0 then
+  begin
+    FJsonFields := TStringList.Create;
+    if Trim(GetBody) = '' then
+      FJsonState := 1                      { no body: no fields }
+    else if JsonParseFlat(GetBody, FJsonFields) then
+      FJsonState := 1
+    else
+      FJsonState := 2;
+  end;
+  if FJsonState = 2 then
+    raise EHttpError.Create(400, 'Request body is not a flat JSON object');
+  Result := FJsonFields.IndexOfName(AName) >= 0;
+  if Result then
+    AValue := FJsonFields.Values[AName]
+  else
+    AValue := '';
+end;
+
+function TCastaliaRequest.Input(const AName, ADefault: TCString): TCString;
+var
+  V: TCString;
+begin
+  if IsJson then
+  begin
+    if JsonField(AName, V) then
+    begin
+      Result := V;
+      Exit;
+    end;
+  end
+  else
+  begin
+    Result := Form(AName, #1);
+    if Result <> #1 then Exit;
+  end;
+  Result := Query(AName, ADefault);
 end;
 
 function TCastaliaRequest.Cookie(const AName, ADefault: TCString): TCString;
@@ -421,33 +674,145 @@ begin
   AddHeader('Set-Cookie', BuildDeleteCookie(AName, AOptions));
 end;
 
+procedure TCastaliaResponse.ResetPayload;
+begin
+  FBody := '';
+  FFilePath := '';
+  FRaw := '';
+  FHasRaw := False;
+  FErrorMessage := '';
+end;
+
+{ The text setters below take a copy of their argument before ResetPayload: a caller
+  may pass Res.Body or Res.ErrorMessage itself (a const string parameter aliases the
+  field), and ResetPayload clears those fields. }
+
+procedure TCastaliaResponse.SetBody(const AValue: TCString);
+var
+  Keep: TCString;
+begin
+  Keep := AValue;
+  ResetPayload;
+  FBody := Keep;
+end;
+
 procedure TCastaliaResponse.SendFile(const AFileName: string;
   const AContentType: TCString);
 begin
+  ResetPayload;
   FStatus := 200;
   FContentType := AContentType;
-  FBody := '';
   FFilePath := AFileName;
 end;
 
-procedure TCastaliaResponse.Json(AStatus: Integer; const AJson: TCString);
+{ A name safe to put in a Content-Disposition header: no path, no control
+  characters, quotes, backslashes or semicolons. }
+function CleanDownloadName(const AName: TCString): TCString;
+var
+  I: Integer;
+  S: TCString;
 begin
+  S := AName;
+  for I := Length(S) downto 1 do
+    if S[I] in ['/', '\'] then
+    begin
+      S := Copy(S, I + 1, MaxInt);
+      Break;
+    end;
+  Result := '';
+  for I := 1 to Length(S) do
+    if (Ord(S[I]) >= 32) and (Ord(S[I]) <> 127) and not (S[I] in ['"', ';', '%']) then
+      Result := Result + S[I];
+  Result := Trim(Result);
+  if Result = '' then Result := 'download';
+end;
+
+procedure TCastaliaResponse.Download(const AFileName: string;
+  const ADownloadName: TCString; const AContentType: TCString);
+var
+  Clean, Fallback: TCString;
+  I: Integer;
+begin
+  if AContentType = '' then
+    SendFile(AFileName, 'application/octet-stream')
+  else
+    SendFile(AFileName, AContentType);
+  Clean := CleanDownloadName(ADownloadName);
+  Fallback := '';
+  for I := 1 to Length(Clean) do
+    if (Ord(Clean[I]) < 128) then
+      Fallback := Fallback + Clean[I]
+    else if (Fallback = '') or (Fallback[Length(Fallback)] <> '_') then
+      Fallback := Fallback + '_';
+  SetHeader('Content-Disposition', 'attachment; filename="' + Fallback +
+    '"; filename*=UTF-8' + #39#39 + UrlEncode(Clean));
+  SetHeader('X-Content-Type-Options', 'nosniff');
+end;
+
+procedure TCastaliaResponse.SetBodyBytes(const ABytes: TUtf8Bytes;
+  const AContentType: TCString);
+begin
+  ResetPayload;
+  FRaw := ABytes;
+  FHasRaw := True;
+  if AContentType <> '' then
+    FContentType := AContentType;
+end;
+
+function TCastaliaResponse.BodyBytes: TUtf8Bytes;
+begin
+  if FHasRaw then
+    Result := FRaw
+  else
+    Result := CStrToUtf8(FBody);
+end;
+
+procedure TCastaliaResponse.Html(AStatus: Integer; const AHtml: TCString);
+var
+  Keep: TCString;
+begin
+  Keep := AHtml;
+  ResetPayload;
+  FStatus := AStatus;
+  FContentType := 'text/html; charset=utf-8';
+  FBody := Keep;
+end;
+
+procedure TCastaliaResponse.Text(AStatus: Integer; const AText: TCString);
+var
+  Keep: TCString;
+begin
+  Keep := AText;
+  ResetPayload;
+  FStatus := AStatus;
+  FContentType := 'text/plain; charset=utf-8';
+  FBody := Keep;
+end;
+
+procedure TCastaliaResponse.Json(AStatus: Integer; const AJson: TCString);
+var
+  Keep: TCString;
+begin
+  Keep := AJson;
+  ResetPayload;
   FStatus := AStatus;
   FContentType := 'application/json; charset=utf-8';
-  FBody := AJson;
-  FFilePath := '';
+  FBody := Keep;
 end;
 
 procedure TCastaliaResponse.Error(AStatus: Integer; const AMessage: TCString);
+var
+  Keep: TCString;
 begin
-  Json(AStatus, '{"error":' + JsonStr(AMessage) + '}');
+  Keep := AMessage;
+  Json(AStatus, '{"error":' + JsonStr(Keep) + '}');
+  FErrorMessage := Keep;
 end;
 
 procedure TCastaliaResponse.NoContent;
 begin
+  ResetPayload;
   FStatus := 204;
-  FBody := '';
-  FFilePath := '';
 end;
 
 procedure TCastaliaResponse.Redirect(const ALocation: TCString; AStatus: Integer);
@@ -455,9 +820,8 @@ begin
   if (AStatus < 300) or (AStatus > 399) then
     raise Exception.Create('Redirect needs a 3xx status');
   SetHeader('Location', ALocation);
+  ResetPayload;
   FStatus := AStatus;
-  FBody := '';
-  FFilePath := '';
 end;
 
 procedure TCastaliaResponse.WriteTo(AInfo: TIdHTTPResponseInfo);
@@ -490,10 +854,10 @@ begin
     AInfo.FreeContentStream := True;
     AInfo.ContentLength := FileStream.Size;   { so HEAD reports the size GET would send }
   end
-  else if (FBody <> '') and (FStatus <> 204) then
+  else if (BodyBytes <> '') and (FStatus <> 204) then
   begin
     { raw UTF-8 bytes - avoids any Ansi/Unicode re-encoding by Indy }
-    Raw := CStrToUtf8(FBody);
+    Raw := BodyBytes;
     Stream := TMemoryStream.Create;
     Stream.WriteBuffer(Raw[1], Length(Raw));
     Stream.Position := 0;

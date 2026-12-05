@@ -160,8 +160,9 @@ See [Controllers](controllers.md). The action name is validated when you registe
 `Router.Dispatch(Req, Res)` does the following:
 
 1. Runs every middleware in registration order.
-2. If a middleware sets `Proceed := False`, dispatch stops there and the
-   response is left as that middleware wrote it.
+2. If a middleware sets `Proceed := False` (or an `IMiddleware` does not call
+   `Next.Run`), dispatch stops there and the response is left as that middleware
+   wrote it.
 3. Otherwise finds the matching route and calls its handler. A `HEAD` request matches
    `GET` routes too (an explicit `HEAD` route registered earlier still wins), and the
    server sends no body for it.
@@ -201,6 +202,62 @@ App.Router.Use(Guard.Handle);
 
 `TCastaliaApp` ships `CorsMiddleware`, `LogMiddleware` and a `Health` handler
 (see [HTTP](http.md#built-in-middleware-and-handlers)).
+
+### Middleware objects: `IMiddleware` and `Next`
+
+A `Proceed` procedure can only act *before* the rest of the request. For code that
+must run before **and after** it (timing, adding headers to whatever the handler
+produced, cleaning up), implement `IMiddleware` and register it with
+`UseMiddleware`:
+
+```pascal
+type
+  TTimer = class(TInterfacedObject, IMiddleware)
+    procedure Handle(Req: TCastaliaRequest; Res: TCastaliaResponse;
+      Next: IMiddlewareNext);
+  end;
+
+procedure TTimer.Handle(Req: TCastaliaRequest; Res: TCastaliaResponse;
+  Next: IMiddlewareNext);
+var
+  Start: Cardinal;
+begin
+  Start := GetTickCount;
+  Next.Run;                                 // inner middleware and the handler
+  Res.SetHeader('X-Time-Ms', IntToStr(GetTickCount - Start));
+end;
+
+App.Router.UseMiddleware(TTimer.Create);
+```
+
+- `Next.Run` runs everything after this middleware: the next one, or the route
+  handler (also a 404/405) after the last. Calling it twice does nothing the second
+  time. Not calling it ends the pipeline: write a response first.
+- Both styles share one ordered list, so they interleave in registration order.
+  A `Proceed := False` procedure also stops the object middleware after it.
+- Exceptions behave as in any handler: they leave `Handle` and `Dispatch`; the app
+  turns them into a 500 (`Next.Run` does not swallow them).
+- `Handle` runs on many threads at once: keep no request state in fields, and call
+  `Next.Run` only while `Handle` is running (the request is gone afterwards).
+- The router keeps a reference; hold the object through the interface, never free
+  it yourself.
+
+## Freezing the route table
+
+`TCastaliaApp.Start` calls `Router.Freeze` (you can call it yourself). Freezing
+builds a lookup index keyed by the first path segment, so a request only tries the
+routes that can match it: those whose first segment is the same literal (compared
+case-insensitively to *find* candidates; matching itself stays case-sensitive) plus
+the ones that start with a `:param` or `*wildcard`, always in registration order. The
+answers are exactly those of the linear scan, including "first match wins", `HEAD`
+falling back to `GET` and the `Allow` list of a 405; with many routes it simply does
+less work. Routes are registered in code, so there is nothing to "load" at startup:
+this is the cache the route table needs.
+
+After `Freeze` the table is read-only and safe to read from every connection thread
+without a lock: `Add`, `Get`/`Post`/..., `Resource`, `Group` and `Use`/`UseMiddleware`
+raise `ERouteError`. Register everything before `App.Start`. `Frozen` reports the
+state; `Named`, `Where` and `UrlFor` keep working.
 
 ## Errors
 
