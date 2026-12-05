@@ -5,7 +5,8 @@ unit CastaliaHttp;
 interface
 
 uses
-  Classes, SysUtils, IdCustomHTTPServer, CastaliaStrings;
+  Classes, SysUtils, IdCustomHTTPServer, CastaliaStrings,
+  CastaliaContainer;
 
 type
   { Raise from anywhere in a handler to produce a JSON error response. }
@@ -27,6 +28,7 @@ type
     FMemory: Boolean;
     FMethod, FPath: TCString;
     FHeaders, FQuery: TStringList;
+    FScope: TCastaliaScope;
     function GetMethod: TCString;
     function GetPath: TCString;
     function GetBody: TCString;
@@ -43,6 +45,9 @@ type
     property Path: TCString read GetPath;
     property Body: TCString read GetBody;
     property RouteParams: TStringList read FRouteParams;
+    { Request-scoped services. Set by TCastaliaApp for the duration of the
+      request (owned by the app, not the request); nil for bare test requests. }
+    property Scope: TCastaliaScope read FScope write FScope;
   end;
 
   TCastaliaResponse = class

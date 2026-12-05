@@ -7,13 +7,14 @@ interface
 uses
   Classes, SysUtils, SyncObjs,
   IdCustomHTTPServer, IdHTTPServer, IdContext,
-  CastaliaStrings, CastaliaHttp, CastaliaRouter;
+  CastaliaStrings, CastaliaContainer, CastaliaHttp, CastaliaRouter;
 
 type
   TCastaliaApp = class
   private
     FServer: TIdHTTPServer;
     FRouter: TCastaliaRouter;
+    FContainer: TCastaliaContainer;
     FLogLock: TCriticalSection;
     procedure HandleCommand(AContext: TIdContext;
       ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
@@ -23,6 +24,9 @@ type
     destructor Destroy; override;
     procedure Start;
     procedure Stop;
+    { Routes one request with its own service scope. Called by the Indy handler;
+      public so it can be exercised without a live server. Never raises. }
+    procedure Handle(Req: TCastaliaRequest; Res: TCastaliaResponse);
 
     { built-in middleware / handlers }
     procedure CorsMiddleware(Req: TCastaliaRequest; Res: TCastaliaResponse;
@@ -32,6 +36,8 @@ type
     procedure Health(Req: TCastaliaRequest; Res: TCastaliaResponse);
 
     property Router: TCastaliaRouter read FRouter;
+    { Register services at startup, before Start. }
+    property Container: TCastaliaContainer read FContainer;
   end;
 
 implementation
@@ -43,6 +49,7 @@ constructor TCastaliaApp.Create(APort: Word);
 begin
   inherited Create;
   FRouter := TCastaliaRouter.Create;
+  FContainer := TCastaliaContainer.Create;
   FLogLock := TCriticalSection.Create;
   FServer := TIdHTTPServer.Create(nil);
   FServer.DefaultPort := APort;
@@ -56,6 +63,7 @@ begin
   FServer.Free;
   FLogLock.Free;
   FRouter.Free;
+  FContainer.Free;
   inherited Destroy;
 end;
 
@@ -89,6 +97,22 @@ begin
   Req := TCastaliaRequest.Create(ARequestInfo);
   Res := TCastaliaResponse.Create;
   try
+    Handle(Req, Res);
+    Res.WriteTo(AResponseInfo);
+  finally
+    Res.Free;
+    Req.Free;
+  end;
+end;
+
+procedure TCastaliaApp.Handle(Req: TCastaliaRequest; Res: TCastaliaResponse);
+var
+  Scope: TCastaliaScope;
+begin
+  { one service scope per request; released (with its scoped services) on exit }
+  Scope := TCastaliaScope.Create(FContainer);
+  Req.Scope := Scope;
+  try
     try
       FRouter.Dispatch(Req, Res);
     except
@@ -100,10 +124,9 @@ begin
         Res.Error(500, 'Internal server error');
       end;
     end;
-    Res.WriteTo(AResponseInfo);
   finally
-    Res.Free;
-    Req.Free;
+    Req.Scope := nil;
+    Scope.Free;
   end;
 end;
 

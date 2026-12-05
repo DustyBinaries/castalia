@@ -99,6 +99,36 @@ type
 Container.AddProvider(TMailProvider.Create);
 ```
 
+## Use in `TCastaliaApp`
+
+`TCastaliaApp.Container` is the app's container. Register services before
+`Start`:
+
+```pascal
+App.Container.AddSingleton(IMailer, MakeMailer);
+App.Container.AddScoped(IUnitOfWork, MakeUnitOfWork);
+```
+
+For every request the app creates a `TCastaliaScope`, exposes it as
+`Req.Scope`, and frees it when the request finishes, whether the handler
+returned normally or raised. Scoped services are released with it. Handlers and
+middleware resolve through the request:
+
+```pascal
+procedure TMyController.Show(Req: TCastaliaRequest; Res: TCastaliaResponse);
+var
+  Mailer: IMailer;
+begin
+  Req.Scope.Require(IMailer, Mailer);
+  ...
+end;
+```
+
+`Req.Scope` is `nil` for requests built with the Indy-free test constructor
+unless you set it. `TCastaliaApp.Handle(Req, Res)` runs the whole per-request
+sequence (scope, dispatch, error to 404/500 JSON) without a live server, which
+is how the app wiring is tested.
+
 ## Errors
 
 | Exception | Raised when |
@@ -122,5 +152,3 @@ Container.AddProvider(TMailProvider.Create);
   variables, not object references.
 - A singleton factory runs while the lock is held, so keep it quick and do not
   block on other threads from inside one.
-- Not yet wired into `TCastaliaApp`. Creating one scope per request is the
-  intended next step.
