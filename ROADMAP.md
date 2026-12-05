@@ -60,8 +60,8 @@
 - [ ] Console tool that works without a particular IDE version installed
 - [ ] `magister new <app>` scaffolds `.dpr` + `.dof/.cfg` (D7) or `.dproj` (newer)
 - [ ] `magister serve` (build and run), `magister build --delphi=7|2007|…` (detects installs via the registry and calls `dcc32`/`msbuild`)
-- [ ] Generators: `make:controller`, `make:model`, `make:middleware`, `make:migration`, `make:muse`
-- [ ] `route:list`, `glassbead:compile`, `migrate`, `migrate:rollback`
+- [ ] Generators: `make:controller` (done, `docs/magister.md`), `make:model`, `make:middleware`, `make:migration`, `make:muse`
+- [ ] `route:list` (done: the app prints its table via `RunRouteListCommand`, Magister runs it), `glassbead:compile`, `migrate`, `migrate:rollback`
 - [ ] **Exit:** a new project goes from zero to running with three commands
 
 ## Phase 5: Data layer

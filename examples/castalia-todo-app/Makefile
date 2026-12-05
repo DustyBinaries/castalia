@@ -18,7 +18,7 @@ DCCFLAGS  = -Q -N$(BUILD) -E$(BUILD) -U"$(SRC);$(INDY);$(JSON4D)" -I"$(SRC);$(AC
 
 FRAMEWORK = $(SRC)\Castalia.inc $(SRC)\CastaliaStrings.pas $(SRC)\CastaliaJson.pas \
             $(SRC)\CastaliaConfig.pas $(SRC)\CastaliaContainer.pas $(SRC)\CastaliaHttp.pas \
-            $(SRC)\CastaliaRouteConstraints.pas $(SRC)\CastaliaRouter.pas $(SRC)\CastaliaStatic.pas $(SRC)\CastaliaBinder.pas $(SRC)\CastaliaValidation.pas $(SRC)\CastaliaCrypto.pas $(SRC)\CastaliaCookies.pas $(SRC)\CastaliaSession.pas $(SRC)\CastaliaGlassBead.pas $(SRC)\CastaliaController.pas $(SRC)\CastaliaApp.pas
+            $(SRC)\CastaliaRouteConstraints.pas $(SRC)\CastaliaRouter.pas $(SRC)\CastaliaRouteList.pas $(SRC)\CastaliaStatic.pas $(SRC)\CastaliaBinder.pas $(SRC)\CastaliaValidation.pas $(SRC)\CastaliaCrypto.pas $(SRC)\CastaliaCookies.pas $(SRC)\CastaliaSession.pas $(SRC)\CastaliaGlassBead.pas $(SRC)\CastaliaController.pas $(SRC)\CastaliaApp.pas
 
 all: $(BUILD)\CastaliaTodoApp.exe
 

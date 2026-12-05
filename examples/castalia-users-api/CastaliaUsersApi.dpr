@@ -10,6 +10,7 @@ uses
   CastaliaRouteConstraints in '..\..\src\CastaliaRouteConstraints.pas',
   CastaliaRouter in '..\..\src\CastaliaRouter.pas',
   CastaliaApp in '..\..\src\CastaliaApp.pas',
+  CastaliaRouteList in '..\..\src\CastaliaRouteList.pas',
   UserController in 'UserController.pas',
   ApiKeyGuard in 'ApiKeyGuard.pas';
 
@@ -36,6 +37,9 @@ begin
 
     App.Router.Get('/api/health', App.Health);
     Users.RegisterRoutes(App.Router);
+
+    { `magister route:list` runs the app with -castalia-routes }
+    if RunRouteListCommand(App.Router) then Exit;
 
     App.Start;
     WriteLn('Castalia API on http://localhost:', PORT, '  (Enter to stop)');

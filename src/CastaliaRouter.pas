@@ -123,6 +123,11 @@ type
       breaks its constraint, an odd number of arguments, or an unsupported value type. }
     function UrlFor(const AName: TCString; const AParams: array of const): TCString; override;
 
+    { Registered routes in registration order (owned by the router), for tooling
+      such as route:list (see CastaliaRouteList). }
+    function RouteCount: Integer;
+    function RouteAt(AIndex: Integer): TRoute;
+
     procedure Dispatch(Req: TCastaliaRequest; Res: TCastaliaResponse);
   end;
 
@@ -400,6 +405,16 @@ begin
     FPrefix := FPrefixStack[FPrefixStack.Count - 1];
     FPrefixStack.Delete(FPrefixStack.Count - 1);
   end;
+end;
+
+function TCastaliaRouter.RouteCount: Integer;
+begin
+  Result := FRoutes.Count;
+end;
+
+function TCastaliaRouter.RouteAt(AIndex: Integer): TRoute;
+begin
+  Result := TRoute(FRoutes[AIndex]);
 end;
 
 function TCastaliaRouter.Add(const AMethod, APattern: TCString;

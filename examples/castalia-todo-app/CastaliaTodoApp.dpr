@@ -32,6 +32,7 @@ uses
   CastaliaGlassBead in '..\..\src\CastaliaGlassBead.pas',
   CastaliaController in '..\..\src\CastaliaController.pas',
   CastaliaApp in '..\..\src\CastaliaApp.pas',
+  CastaliaRouteList in '..\..\src\CastaliaRouteList.pas',
   TodoStore in 'TodoStore.pas',
   TodoController in 'TodoController.pas',
   TodoAuth in 'TodoAuth.pas',
@@ -143,6 +144,9 @@ begin
     App.Router.Resource('/api/todos', TTodoController, 'todos', 'int:1..');
     { last: the first matching route wins, so the API keeps priority over files }
     Static.Mount(App.Router, '');
+
+    { `magister route:list` runs the app with -castalia-routes }
+    if RunRouteListCommand(App.Router) then Exit;
 
     App.Start;
     WriteLn('Castalia TODO on http://localhost:', Port, '  file: ', FileName,
