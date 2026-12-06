@@ -1,0 +1,130 @@
+# Data layer (Phase 5)
+
+Status: **step 1 built** (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, tests in `tests/TestCastaliaQuery.pas`, no database needed). Not built yet: the Zeos adapter (`CastaliaDataZeos`), models, migrations. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
+
+## Goals and non-goals
+
+- The blog MVP needs Firebird; the roadmap exit needs one more database. SQLite is the second one, and it also lets the test suite run without a server.
+- Every value reaches the database as a bound parameter. There is no API that concatenates a value into SQL.
+- D7 subset: no generics, no closures. The fluent builder must not leak without them, which decides the ownership model below.
+- Out of scope for the first slice: active-record models, schema builder, joins beyond a plain `Join`, connection-pool tuning.
+
+## Units
+
+| Unit | Contents | Depends on |
+|---|---|---|
+| `CastaliaData` | `IConnection`, `IResultSet`, `ITransaction`, `TDialect`, `EDataError`/`EQueryError`, `TCastaliaRow`/`TCastaliaRows`, `TRowsResultSet` | `CastaliaStrings` only (no DB components) |
+| `CastaliaQuery` | `IQuery`, `TQueryBuilder`, SQL generation per dialect | `CastaliaData` |
+| `CastaliaDataZeos` | `TZeosConnection` (Firebird, SQLite) | Zeos 7.2 (`%COMPONENTES%\zeos`) |
+| `CastaliaDataFake` | `TFakeConnection` recording SQL and returning canned rows (tests) | `CastaliaData` |
+| `CastaliaDataGlass` | `RowsToGlass`/`RowToGlass`: rows to a `TGlassValue` list/map for `@foreach` | `CastaliaData`, `CastaliaGlassBead` |
+
+`CastaliaData` and `CastaliaQuery` must not `uses` Zeos, IBX or `DB`, the same way `CastaliaHttp` keeps Indy out. The adapter is the only unit that knows a component set. IBX/ADO adapters can follow without touching the rest.
+
+## IConnection
+
+```pascal
+TDialect = (dFirebird, dSQLite);          // drives SQL generation only
+
+IResultSet = interface
+  function Next: Boolean;                 // advances; False when exhausted (no Eof/First dance)
+  function FieldCount: Integer;
+  function FieldName(I: Integer): TCString;
+  function IsNull(const Field: TCString): Boolean;
+  function AsString(const Field: TCString): TCString;      // UTF-8 (TCString) already
+  function AsInteger(const Field: TCString): Int64;
+  function AsFloat(const Field: TCString): Double;
+  function AsBoolean(const Field: TCString): Boolean;
+  function AsDateTime(const Field: TCString): TDateTime;
+  function AsVariant(const Field: TCString): Variant;
+  function ToRows: TCastaliaRows;         // reads everything; caller owns the list
+end;
+
+ITransaction = interface
+  procedure Commit;
+  procedure Rollback;                     // also what Release does if neither was called
+end;
+
+IConnection = interface
+  function Dialect: TDialect;
+  function Query(const Sql: TCString; const Params: array of Variant): IResultSet;
+  function Execute(const Sql: TCString; const Params: array of Variant): Integer;  // rows affected
+  function BeginTransaction: ITransaction; // nested call raises (no savepoints in v1)
+  function InTransaction: Boolean;
+end;
+```
+
+Decisions:
+
+- **Positional `?` parameters in the interface.** The adapter rewrites them to whatever the component wants (`:p1`, `?`). The builder only ever emits `?`, so SQL text and values stay separate.
+- **`array of Variant` for params.** D7 has `Variant`, and `array of const` loses `NULL` and `TDateTime`. A `Null` Variant binds SQL NULL. Strings are `TCString` (UTF-8 on D7); the adapter converts at the edge and sets the connection charset to UTF8, per the strings rule.
+- **Interfaces, refcounted.** A connection or result set is held in an interface variable, like `ISessionStore`. A transaction rolls back when its last reference goes away without `Commit`, so an exception cannot leave one open:
+
+  ```pascal
+  Tx := Db.BeginTransaction;
+  Table(Db, 'posts').Insert(...);
+  Tx.Commit;                              // exception before this line = rollback
+  ```
+- **Rows plus a Glass Bead bridge.** `TCastaliaRow` is an ordered `Name=Variant` map (names match ignoring case). `RowsToGlass(Rows)` in `CastaliaDataGlass` builds the `TGlassValue` list a view loops over, so `@foreach(posts as p)` works with no copying code in the controller. The Firebird adapter should lower-case the names it reports.
+- **No `LastInsertId`.** It does not exist on Firebird. `Insert` uses `RETURNING id` (Firebird 2.1+, SQLite 3.35+) and returns the key; the dialect knows the syntax.
+- **Errors:** `EDataError` (not `EDatabaseError`, which is `DB`'s) with `SqlState`/`ErrorCode` and the SQL text (never the params, which may hold passwords). The 500 page already hides details unless `Debug` is on.
+
+## Lifetime and threads
+
+Indy runs one thread per connection and a DB connection is not thread safe, so:
+
+- Register an `IConnectionFactory` (singleton) in the container; a `scoped` factory resolves one `IConnection` per request through `Req.Scope`, opened lazily on first use and closed with the scope.
+- v1 opens a connection per request. A pool is an optimisation behind the same factory interface, so nothing above it changes. Firebird connect cost is the thing to measure before building it.
+- `IConnection` has no shared mutable state of its own; the factory guards its configuration with a `TCriticalSection` if it ever becomes mutable.
+
+## Query builder
+
+`Table(Db, 'posts')` (a function in `CastaliaQuery`; `IConnection` cannot carry it without a unit cycle) returns an **`IQuery`** (an interface), so a chain frees itself with no `try/finally`. Each call mutates and returns the same object; it is not a value type. Reusing one chain twice is therefore a bug, and the doc says so.
+
+```pascal
+Rows := Table(Db, 'posts')
+  .Where('published', '=', True)
+  .Where('created_at', '>', Cutoff)
+  .OrderBy('created_at', 'desc')
+  .Limit(10).Offset(20)
+  .Get;                                   // TCastaliaRows, caller frees
+
+Post := Table(Db, 'posts').Where('slug', '=', Slug).First;   // nil when absent
+Id   := Table(Db, 'posts').Insert(['title', T, 'slug', S]);  // alternating name, value
+N    := Table(Db, 'posts').Where('id', Id).Update(['title', T]); // rows affected
+Table(Db, 'posts').Where('id', Id).Delete;
+```
+
+Surface for the first slice: `Select(cols)`, `Where`, `OrWhere`, `WhereIn(col, values)`, `WhereNull`, `WhereNotNull`, `OrderBy`, `Limit`, `Offset`, `Join(table, a, op, b)`, `Get`, `First`, `Count`, `Exists`, `Insert`, `Update`, `Delete`, `Paginate(Page, PerPage, out Total)` (for blog index pages), `Key(col)` (column Insert returns, default `id`), `InsertNoKey`, `UpdateAll`/`DeleteAll`, `ToSql`/`ParamCount`/`Param` (for tests and debugging). `Where(col, Null)` becomes `IS NULL`, `<>` with Null `IS NOT NULL`; an unassigned Variant raises. `OR` binds looser than `AND`, so group with `WhereRaw`. No aggregate `Select` yet (`Count` covers the common case).
+
+Safety rules enforced in `CastaliaQuery`:
+
+- **Identifiers** (table, column, `table.col`, alias) are validated against `[A-Za-z_][A-Za-z0-9_$]*` and quoted by the dialect. A bad name raises `EQueryError` when the call is made, as bad rule strings do in validation.
+- **Operators** come from a whitelist: `= <> != < <= > >= like not like`. `OrderBy` direction is `asc`/`desc` only. `Limit`/`Offset` are integers.
+- **Values** are always parameters. `Where('age','>',18)` produces `"AGE" > ?` with `18` bound.
+- **`WhereRaw(sql, params)`** is the only escape hatch. It still takes parameters, its name makes it greppable in review, and `Delete`/`Update` without any `Where` raise unless you call `DeleteAll`/`UpdateAll` on purpose.
+- Empty `WhereIn([])` generates `1 = 0`, not invalid SQL.
+
+Dialect differences handled in one `TSqlGrammar` per dialect:
+
+| Concern | Firebird | SQLite |
+|---|---|---|
+| Limit/offset | `ROWS m TO n` (2.x) | `LIMIT n OFFSET m` |
+| Identifier quoting | `"NAME"` and fold to upper case when unquoted, so quote the case the schema was created with | `"name"` |
+| Insert key | `RETURNING ID` (generator or identity set by the migration) | `RETURNING id` |
+| Booleans | no BOOLEAN before FB 3, so `SMALLINT` 0/1; the adapter maps `True`/`False` | 0/1 |
+
+Open point: Firebird upper-cases unquoted names. The proposal is that migrations create tables with unquoted names (stored upper-case) and the grammar upper-cases validated identifiers before quoting, so `Table('posts')` just works. Result fields are matched case-insensitively.
+
+## Testing plan
+
+- `TestQuery.pas`: SQL text and bound-parameter list for every builder call and both dialects, driven by `TFakeConnection` (no database). Includes injection cases: hostile identifiers and operators must raise, hostile values must appear only in the params array.
+- `TestDataSqlite.pas`: the real adapter against an in-memory SQLite database, so `make test` needs no server. Covers NULL, UTF-8 round trip, transactions (commit, rollback on release, nested raises), `RETURNING`.
+- A Firebird run is a separate make target that skips with a message when `CASTALIA_FB_DSN` is unset. Run it by hand before calling the exit check done.
+
+## Build order
+
+1. ~~`CastaliaData` + `TFakeConnection` + `CastaliaQuery` with the SQL-generation tests (no DB needed).~~ Done.
+2. `CastaliaDataZeos` with SQLite tests, then Firebird.
+3. `Req.Scope` factory registration and a small example (`examples/blog` skeleton).
+4. Models, then migrations (`make:migration`, `migrate`, `migrate:rollback`).
