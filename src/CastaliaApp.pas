@@ -8,7 +8,7 @@ uses
   Classes, SysUtils, SyncObjs,
   IdCustomHTTPServer, IdHTTPServer, IdContext, IdHeaderList,
   CastaliaStrings, CastaliaContainer, CastaliaHttp, CastaliaRouter,
-  CastaliaGlassBead;
+  CastaliaGlassBead, CastaliaScheduler;
 
 type
   { Runs after the handler, with the final response, before it is sent. }
@@ -25,6 +25,7 @@ type
     FRouter: TCastaliaRouter;
     FContainer: TCastaliaContainer;
     FLogLock: TCriticalSection;
+    FScheduler: IScheduler;
     FDebug: Boolean;
     FMaxBodyBytes: Integer;
     FReadTimeoutMs: Integer;
@@ -119,6 +120,9 @@ type
       client gets "Internal server error" and the details go to the log either way. }
     property Debug: Boolean read FDebug write FDebug;
 
+    { Optional. Start starts it once the server is listening; Stop stops it first and
+      waits for a task that is running. }
+    property Scheduler: IScheduler read FScheduler write FScheduler;
     property Router: TCastaliaRouter read FRouter;
     { Register services at startup, before Start. }
     property Container: TCastaliaContainer read FContainer;
@@ -241,10 +245,12 @@ procedure TCastaliaApp.Start;
 begin
   FRouter.Freeze;
   FServer.Active := True;
+  if FScheduler <> nil then FScheduler.Start;
 end;
 
 procedure TCastaliaApp.Stop;
 begin
+  if FScheduler <> nil then FScheduler.Stop;
   if FServer.Active then
     FServer.Active := False;
 end;

@@ -19,7 +19,7 @@ actually built.
 | [JSON](json.md) | `CastaliaJson` | `JsonStr`, `JsonParseFlat`, UTF-8 handling over json4delphi |
 | [Strings](strings.md) | `CastaliaStrings` | `TCString`, the UTF-8 convention, edge converters |
 | [Configuration](configuration.md) | `CastaliaConfig` | INI files with environment overrides |
-| [Cache and events](services.md) | `CastaliaCache`, `CastaliaEvents` | memory cache with TTL and `Remember`, event dispatcher with listeners and `*` |
+| [Cache, events, scheduler](services.md) | `CastaliaCache`, `CastaliaEvents`, `CastaliaScheduler` | memory cache with TTL and `Remember`, event dispatcher with listeners and `*`, in-process scheduler (every/hourly/daily) |
 | [Service container](container.md) | `CastaliaContainer` | GUID-keyed dependency injection, lifetimes, scopes, providers |
 
 ## Examples

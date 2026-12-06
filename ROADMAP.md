@@ -76,7 +76,7 @@
 - [x] Sessions (memory/file stores done, DB store arrives with the data layer), cookies with signing; see `docs/sessions.md`
 - [x] Validation (rule strings like `required|email|min:3`, error bags; see `docs/validation.md`)
 - [x] Authentication and CSRF protection (password hashing, login/logout, path guard, login throttle, CSRF tokens; see `docs/auth.md`)
-- [ ] Cache interface and events/listeners (done: `CastaliaCache` memory cache with TTL, `CastaliaEvents`; `docs/services.md`), mail (`TIdSMTP`), scheduler, simple job queue
+- [ ] Cache interface, events/listeners and scheduler (done: `CastaliaCache` memory cache with TTL, `CastaliaEvents`, `CastaliaScheduler` with every/hourly/daily tasks, no cron strings; `docs/services.md`), mail (`TIdSMTP`), simple job queue
 - [x] **Exit:** a login-protected CRUD app with forms works without extra libraries (`examples/todo-app`)
 
 ## Phase 7: Muses (plugins)

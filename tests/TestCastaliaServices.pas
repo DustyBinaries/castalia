@@ -5,7 +5,8 @@ unit TestCastaliaServices;
 interface
 
 uses
-  SysUtils, Classes, TestFramework, CastaliaStrings, CastaliaCache, CastaliaEvents;
+  SysUtils, Classes, TestFramework, CastaliaStrings, CastaliaCache, CastaliaEvents,
+  CastaliaScheduler;
 
 type
   TTestCastaliaCache = class(TTestCase)
@@ -48,6 +49,43 @@ type
     procedure FireWithNoListenersIsZero;
     procedure FailingListenerDoesNotStopOthers;
     procedure BadNamesRaise;
+  end;
+
+  TTestCastaliaScheduler = class(TTestCase)
+  private
+    FNow: TDateTime;
+    FA, FB: Integer;
+    FSched: IScheduler;
+    FLog: TStringList;
+    FReentered: Integer;
+    function Clock: TDateTime;
+    function At(AHour, AMin, ASec: Integer; ADay: Integer = 0): TDateTime;
+    procedure TaskA;
+    procedure TaskB;
+    procedure Boom;
+    procedure Reenter;
+    procedure RemoveSelf;
+    procedure Failed(const ATask, AMessage: TCString);
+    procedure Heard(const AEvent, APayload: TCString);
+    procedure Raises(const AName: string; AProc: TScheduledProc; AKind: Integer);
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure EveryRunsAfterTheIntervalNotBefore;
+    procedure DailyRunsOncePerDay;
+    procedure HourlyRunsAtTheMinute;
+    procedure MissedSlotsRunOnce;
+    procedure FailureIsReportedAndOthersStillRun;
+    procedure RanEventFires;
+    procedure ManualRunDoesNotMoveTheSlot;
+    procedure RunningTaskIsNotStacked;
+    procedure BadDefinitionsRaise;
+    procedure RemoveStopsATask;
+    procedure ATaskMayRemoveItself;
+    procedure DescribeAndNextRun;
+    procedure WorkerRunsTasksAndStops;
+    procedure StopWithoutStartAndStartTwiceAreFine;
   end;
 
 implementation
@@ -403,8 +441,277 @@ begin
   Check(Raised, 'nil listener');
 end;
 
+{ TTestCastaliaScheduler }
+
+function TTestCastaliaScheduler.Clock: TDateTime;
+begin
+  Result := FNow;
+end;
+
+function TTestCastaliaScheduler.At(AHour, AMin, ASec: Integer; ADay: Integer): TDateTime;
+begin
+  Result := 40000 + ADay + (AHour * 3600 + AMin * 60 + ASec) / 86400;
+end;
+
+procedure TTestCastaliaScheduler.SetUp;
+var
+  S: TScheduler;
+begin
+  FNow := At(0, 0, 0);
+  FA := 0;
+  FB := 0;
+  FReentered := -1;
+  FLog := TStringList.Create;
+  S := TScheduler.Create;
+  S.Clock := Clock;
+  FSched := S;
+end;
+
+procedure TTestCastaliaScheduler.TearDown;
+begin
+  FSched.Stop;
+  FSched := nil;
+  FLog.Free;
+end;
+
+procedure TTestCastaliaScheduler.TaskA;
+begin
+  Inc(FA);
+end;
+
+procedure TTestCastaliaScheduler.TaskB;
+begin
+  Inc(FB);
+end;
+
+procedure TTestCastaliaScheduler.Boom;
+begin
+  raise Exception.Create('kaput');
+end;
+
+procedure TTestCastaliaScheduler.Reenter;
+begin
+  Inc(FA);
+  if FSched.Run('re') then FReentered := 1 else FReentered := 0;
+end;
+
+procedure TTestCastaliaScheduler.RemoveSelf;
+begin
+  Inc(FA);
+  FSched.Remove('me');
+end;
+
+procedure TTestCastaliaScheduler.Failed(const ATask, AMessage: TCString);
+begin
+  FLog.Add('failed ' + ATask + ' ' + AMessage);
+end;
+
+procedure TTestCastaliaScheduler.Heard(const AEvent, APayload: TCString);
+begin
+  FLog.Add(AEvent + ' ' + APayload);
+end;
+
+procedure TTestCastaliaScheduler.Raises(const AName: string; AProc: TScheduledProc;
+  AKind: Integer);
+var
+  Ok: Boolean;
+begin
+  Ok := False;
+  try
+    case AKind of
+      0: FSched.Every(60, AName, AProc);
+      1: FSched.Every(0, AName, AProc);
+      2: FSched.HourlyAt(60, AName, AProc);
+      3: FSched.DailyAt(24, 0, AName, AProc);
+      4: FSched.DailyAt(0, 60, AName, AProc);
+    end;
+  except
+    on ESchedulerError do Ok := True;
+  end;
+  Check(Ok, AName + ' kind ' + IntToStr(AKind));
+end;
+
+procedure TTestCastaliaScheduler.EveryRunsAfterTheIntervalNotBefore;
+begin
+  FSched.Every(60, 'a', TaskA);
+  CheckEquals(0, FSched.Tick(At(0, 0, 59)));
+  CheckEquals(0, FA);
+  CheckEquals(1, FSched.Tick(At(0, 1, 0)));
+  CheckEquals(1, FA);
+  CheckEquals(0, FSched.Tick(At(0, 1, 30)));
+  CheckEquals(1, FSched.Tick(At(0, 2, 0)));
+  CheckEquals(2, FA);
+end;
+
+procedure TTestCastaliaScheduler.DailyRunsOncePerDay;
+begin
+  FSched.DailyAt(3, 30, 'd', TaskA);
+  CheckEquals(0, FSched.Tick(At(3, 29, 59)));
+  CheckEquals(1, FSched.Tick(At(3, 30, 0)));
+  CheckEquals(0, FSched.Tick(At(3, 30, 5)));
+  CheckEquals(0, FSched.Tick(At(23, 59, 59)));
+  CheckEquals(1, FSched.Tick(At(3, 30, 1, 1)));
+  CheckEquals(2, FA);
+end;
+
+procedure TTestCastaliaScheduler.HourlyRunsAtTheMinute;
+begin
+  FSched.HourlyAt(15, 'h', TaskA);
+  CheckEquals(0, FSched.Tick(At(0, 14, 59)));
+  CheckEquals(1, FSched.Tick(At(0, 15, 0)));
+  CheckEquals(0, FSched.Tick(At(0, 59, 0)));
+  CheckEquals(1, FSched.Tick(At(1, 15, 2)));
+  CheckEquals(2, FA);
+end;
+
+procedure TTestCastaliaScheduler.MissedSlotsRunOnce;
+begin
+  FSched.Every(10, 'a', TaskA);
+  CheckEquals(1, FSched.Tick(At(0, 16, 40)));
+  CheckEquals(1, FA);
+  CheckEquals(0, FSched.Tick(At(0, 16, 45)));
+  CheckEquals(1, FSched.Tick(At(0, 16, 50)));
+end;
+
+procedure TTestCastaliaScheduler.FailureIsReportedAndOthersStillRun;
+var
+  Ev: IEventDispatcher;
+begin
+  Ev := TEventDispatcher.Create;
+  Ev.Listen('scheduler.failed', Heard);
+  FSched.Events := Ev;
+  FSched.OnError := Failed;
+  FSched.Every(5, 'bad', Boom);
+  FSched.Every(5, 'good', TaskA);
+  CheckEquals(2, FSched.Tick(At(0, 0, 5)));
+  CheckEquals(1, FA);
+  CheckEquals(2, FLog.Count, FLog.Text);
+  Check(Pos('failed bad Exception: kaput', FLog[0]) = 1, FLog[0]);
+  Check(Pos('scheduler.failed bad: Exception: kaput', FLog[1]) = 1, FLog[1]);
+  CheckEquals(2, FSched.Tick(At(0, 0, 10)), 'a failing task keeps its schedule');
+end;
+
+procedure TTestCastaliaScheduler.RanEventFires;
+var
+  Ev: IEventDispatcher;
+begin
+  Ev := TEventDispatcher.Create;
+  Ev.Listen('scheduler.ran', Heard);
+  FSched.Events := Ev;
+  FSched.Every(5, 'job', TaskA);
+  FSched.Tick(At(0, 0, 5));
+  CheckEquals('scheduler.ran job', Trim(FLog.Text));
+end;
+
+procedure TTestCastaliaScheduler.ManualRunDoesNotMoveTheSlot;
+var
+  Before: TDateTime;
+  Ok: Boolean;
+begin
+  FSched.Every(60, 'a', TaskA);
+  Before := FSched.NextRunAt(0);
+  Check(FSched.Run('A'), 'names ignore case');
+  CheckEquals(1, FA);
+  Check(Before = FSched.NextRunAt(0));
+  Ok := False;
+  try FSched.Run('nope'); except on ESchedulerError do Ok := True; end;
+  Check(Ok, 'unknown name');
+end;
+
+procedure TTestCastaliaScheduler.RunningTaskIsNotStacked;
+begin
+  FSched.Every(5, 're', Reenter);
+  FSched.Tick(At(0, 0, 5));
+  CheckEquals(0, FReentered, 'Run inside its own run is refused');
+  CheckEquals(1, FA);
+end;
+
+procedure TTestCastaliaScheduler.BadDefinitionsRaise;
+begin
+  Raises('', TaskA, 0);
+  Raises('has space', TaskA, 0);
+  Raises(StringOfChar('x', 101), TaskA, 0);
+  Raises('ok', nil, 0);
+  Raises('ok', TaskA, 1);
+  Raises('ok', TaskA, 2);
+  Raises('ok', TaskA, 3);
+  Raises('ok', TaskA, 4);
+  FSched.Every(60, 'dup', TaskA);
+  Raises('DUP', TaskA, 0);
+  CheckEquals(1, FSched.Count);
+end;
+
+procedure TTestCastaliaScheduler.RemoveStopsATask;
+begin
+  FSched.Every(5, 'a', TaskA);
+  FSched.Every(5, 'b', TaskB);
+  FSched.Remove('A');
+  FSched.Remove('missing');
+  CheckEquals(1, FSched.Tick(At(0, 0, 5)));
+  CheckEquals(0, FA);
+  CheckEquals(1, FB);
+  CheckEquals('b', FSched.NameAt(0));
+end;
+
+procedure TTestCastaliaScheduler.ATaskMayRemoveItself;
+begin
+  FSched.Every(5, 'me', RemoveSelf);
+  CheckEquals(1, FSched.Tick(At(0, 0, 5)));
+  CheckEquals(0, FSched.Count);
+  CheckEquals(0, FSched.Tick(At(0, 0, 10)));
+  CheckEquals(1, FA);
+end;
+
+procedure TTestCastaliaScheduler.DescribeAndNextRun;
+begin
+  FSched.Every(90, 'e', TaskA);
+  FSched.HourlyAt(5, 'h', TaskA);
+  FSched.DailyAt(3, 7, 'd', TaskA);
+  CheckEquals('every 90s', FSched.DescribeAt(0));
+  CheckEquals('hourly at :05', FSched.DescribeAt(1));
+  CheckEquals('daily at 03:07', FSched.DescribeAt(2));
+  Check(Abs(FSched.NextRunAt(0) - At(0, 1, 30)) < 1 / 86400000);
+  Check(Abs(FSched.NextRunAt(1) - At(0, 5, 0)) < 1 / 86400000);
+  Check(Abs(FSched.NextRunAt(2) - At(3, 7, 0)) < 1 / 86400000);
+end;
+
+procedure TTestCastaliaScheduler.WorkerRunsTasksAndStops;
+var
+  S: TScheduler;
+  I, Seen: Integer;
+begin
+  S := TScheduler.Create;                 { real clock }
+  FSched := S;
+  FSched.Every(1, 'a', TaskA);
+  FSched.Start;
+  Check(FSched.Started);
+  for I := 1 to 80 do
+  begin
+    if FA > 0 then Break;
+    Sleep(50);
+  end;
+  FSched.Stop;
+  Check(not FSched.Started);
+  Check(FA >= 1, 'the worker ran the task');
+  Seen := FA;
+  Sleep(1300);
+  CheckEquals(Seen, FA, 'nothing runs after Stop');
+end;
+
+procedure TTestCastaliaScheduler.StopWithoutStartAndStartTwiceAreFine;
+begin
+  FSched.Stop;
+  FSched.Start;
+  FSched.Start;
+  Check(FSched.Started);
+  FSched.Stop;
+  FSched.Stop;
+  Check(not FSched.Started);
+end;
+
 initialization
   RegisterTest(TTestCastaliaCache.Suite);
   RegisterTest(TTestCastaliaEvents.Suite);
+  RegisterTest(TTestCastaliaScheduler.Suite);
 
 end.
