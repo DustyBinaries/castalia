@@ -8,7 +8,7 @@ uses
   Classes, SysUtils, SyncObjs,
   IdCustomHTTPServer, IdHTTPServer, IdContext, IdHeaderList,
   CastaliaStrings, CastaliaContainer, CastaliaHttp, CastaliaRouter,
-  CastaliaGlassBead, CastaliaScheduler, CastaliaQueue;
+  CastaliaGlassBead, CastaliaScheduler, CastaliaQueue, CastaliaLog, CastaliaMetrics;
 
 type
   { Runs after the handler, with the final response, before it is sent. }
@@ -24,7 +24,12 @@ type
     FServer: TIdHTTPServer;
     FRouter: TCastaliaRouter;
     FContainer: TCastaliaContainer;
-    FLogLock: TCriticalSection;
+    FLogger: ILogger;
+    FMetrics: IMetrics;
+    FAccessLog: Boolean;
+    FInFlight: Integer;
+    FDraining: Boolean;
+    FShutdownTimeoutMs: Integer;
     FScheduler: IScheduler;
     FWorker: IJobWorker;
     FDebug: Boolean;
@@ -47,7 +52,9 @@ type
       var VResponseNo: Integer; var VResponseText, VContentText: string);
     procedure ServerCreatePostStream(AContext: TIdContext; AHeaders: TIdHeaderList;
       var VPostStream: TStream);
-    procedure Log(const ALine: TCString);
+    procedure LogError(const ALine: TCString);
+    procedure Dispatch(Req: TCastaliaRequest; Res: TCastaliaResponse);
+    procedure Observe(Req: TCastaliaRequest; Res: TCastaliaResponse; ASeconds: Double);
     procedure RenderErrorPage(Req: TCastaliaRequest; Res: TCastaliaResponse);
     procedure DefaultErrorPage(Req: TCastaliaRequest; Res: TCastaliaResponse);
     procedure ApplyCompression(Req: TCastaliaRequest; Res: TCastaliaResponse);
@@ -57,6 +64,9 @@ type
     { Freezes the router (no routes or middleware can be added afterwards) and starts
       listening. }
     procedure Start;
+    { Stops serving: marks the app Draining (Health answers 503 so a load balancer
+      moves away), waits up to ShutdownTimeoutMs for requests that are running, then
+      stops the worker, the scheduler and the server. Safe to call twice. }
     procedure Stop;
     { Registers a procedure to run after every request (the counterpart of
       Router.Use, which runs before): saving a session and writing its cookie, for
@@ -121,6 +131,28 @@ type
       client gets "Internal server error" and the details go to the log either way. }
     property Debug: Boolean read FDebug write FDebug;
 
+    { Logging and metrics (docs/logging.md, docs/metrics.md).
+      Logger        where the app writes: errors, LogMiddleware lines, the access log.
+                    Default: the console in the classic "hh:nn:ss  message" format.
+                    Replace it (or add sinks to a TLogger) for files or JSON. Never nil.
+      AccessLog     one Info line per request: method, path, status, ms, id (default
+                    False; the query string is never logged, it may hold secrets).
+      Metrics       nil by default. When set, every request counts in
+                    http_requests_total (method, status) and
+                    http_request_duration_seconds (method), and the number of
+                    running requests is the gauge http_requests_in_flight. Method is
+                    "OTHER" when not a standard verb and there is no path label, so
+                    clients cannot inflate the number of series.
+      InFlight      requests being handled now.
+      Draining      True once Stop began; Health answers 503.
+      ShutdownTimeoutMs  how long Stop waits for running requests (default 5000). }
+    property Logger: ILogger read FLogger write FLogger;
+    property AccessLog: Boolean read FAccessLog write FAccessLog;
+    property Metrics: IMetrics read FMetrics write FMetrics;
+    property InFlight: Integer read FInFlight;
+    property Draining: Boolean read FDraining;
+    property ShutdownTimeoutMs: Integer read FShutdownTimeoutMs write FShutdownTimeoutMs;
+
     { Optional. Start starts it once the server is listening; Stop stops it first and
       waits for a task that is running. }
     property Scheduler: IScheduler read FScheduler write FScheduler;
@@ -135,14 +167,42 @@ type
 implementation
 
 uses
-  CastaliaJson, CastaliaGzip;
+  Windows, CastaliaJson, CastaliaGzip, CastaliaCrypto;
+
+function CleanRequestId(const AValue: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := (AValue <> '') and (Length(AValue) <= 64);
+  if not Result then Exit;
+  for I := 1 to Length(AValue) do
+    if not (AValue[I] in ['a'..'z', 'A'..'Z', '0'..'9', '.', '_', '-']) then
+    begin
+      Result := False;
+      Exit;
+    end;
+end;
+
+function MetricMethod(const AMethod: string): string;
+begin
+  Result := UpperCase(AMethod);
+  if (Result <> 'GET') and (Result <> 'HEAD') and (Result <> 'POST') and
+     (Result <> 'PUT') and (Result <> 'PATCH') and (Result <> 'DELETE') and
+     (Result <> 'OPTIONS') then
+    Result := 'OTHER';
+end;
 
 constructor TCastaliaApp.Create(APort: Word);
+var
+  Lg: TLogger;
 begin
   inherited Create;
   FRouter := TCastaliaRouter.Create;
   FContainer := TCastaliaContainer.Create;
-  FLogLock := TCriticalSection.Create;
+  Lg := TLogger.Create;
+  Lg.AddSink(TConsoleSink.Create(lfText));
+  FLogger := Lg;
+  FShutdownTimeoutMs := 5000;
   FMaxBodyBytes := 8 * 1024 * 1024;
   FReadTimeoutMs := 30000;
   FCompressMinBytes := 1024;
@@ -239,7 +299,6 @@ destructor TCastaliaApp.Destroy;
 begin
   Stop;
   FServer.Free;
-  FLogLock.Free;
   FRouter.Free;
   FContainer.Free;
   inherited Destroy;
@@ -248,13 +307,26 @@ end;
 procedure TCastaliaApp.Start;
 begin
   FRouter.Freeze;
+  FDraining := False;
   FServer.Active := True;
   if FScheduler <> nil then FScheduler.Start;
   if FWorker <> nil then FWorker.Start;
 end;
 
 procedure TCastaliaApp.Stop;
+var
+  Waited: Integer;
 begin
+  if FServer.Active then
+  begin
+    FDraining := True;
+    Waited := 0;
+    while (FInFlight > 0) and (Waited < FShutdownTimeoutMs) do
+    begin
+      Sleep(10);
+      Inc(Waited, 10);
+    end;
+  end;
   if FWorker <> nil then FWorker.Stop;
   if FScheduler <> nil then FScheduler.Stop;
   if FServer.Active then
@@ -267,13 +339,62 @@ begin
   FFinishers[High(FFinishers)] := AFinisher;
 end;
 
-procedure TCastaliaApp.Log(const ALine: TCString);
+procedure TCastaliaApp.LogError(const ALine: TCString);
 begin
-  FLogLock.Enter;
+  if FLogger <> nil then FLogger.Error(ALine);
+end;
+
+procedure TCastaliaApp.Observe(Req: TCastaliaRequest; Res: TCastaliaResponse;
+  ASeconds: Double);
+begin
   try
-    WriteLn(FormatDateTime('hh:nn:ss', Now), '  ', ALine);
+    FMetrics.Count('http_requests_total',
+      ['method', MetricMethod(Req.Method), 'status', Res.Status]);
+    FMetrics.Observe('http_request_duration_seconds',
+      ['method', MetricMethod(Req.Method)], ASeconds);
+  except
+    on E: Exception do LogError('metrics: ' + E.ClassName + ': ' + E.Message);
+  end;
+end;
+
+procedure TCastaliaApp.Handle(Req: TCastaliaRequest; Res: TCastaliaResponse);
+var
+  Freq, T0, T1: Int64;
+  Seconds: Double;
+  Id: string;
+begin
+  InterlockedIncrement(FInFlight);
+  QueryPerformanceFrequency(Freq);
+  QueryPerformanceCounter(T0);
+  try
+    if FMetrics <> nil then
+      try
+        FMetrics.SetGauge('http_requests_in_flight', [], FInFlight);
+      except
+      end;
+    Id := Req.Header('X-Request-Id');
+    if not CleanRequestId(Id) then
+      try
+        Id := ToHex(RandomBytes(8));
+      except
+        Id := IntToHex(GetTickCount, 8);
+      end;
+    Req.RequestId := Id;
+    Dispatch(Req, Res);
+    Res.SetHeader('X-Request-Id', Id);
+    QueryPerformanceCounter(T1);
+    if Freq > 0 then Seconds := (T1 - T0) / Freq else Seconds := 0;
+    if FMetrics <> nil then Observe(Req, Res, Seconds);
+    if FAccessLog and (FLogger <> nil) then
+      FLogger.Info('request', ['method', Req.Method, 'path', Req.Path,
+        'status', Res.Status, 'ms', Integer(Round(Seconds * 1000)), 'id', Id]);
   finally
-    FLogLock.Leave;
+    InterlockedDecrement(FInFlight);
+    if FMetrics <> nil then
+      try
+        FMetrics.SetGauge('http_requests_in_flight', [], FInFlight);
+      except
+      end;
   end;
 end;
 
@@ -294,7 +415,7 @@ begin
   end;
 end;
 
-procedure TCastaliaApp.Handle(Req: TCastaliaRequest; Res: TCastaliaResponse);
+procedure TCastaliaApp.Dispatch(Req: TCastaliaRequest; Res: TCastaliaResponse);
 var
   Scope: TCastaliaScope;
   I: Integer;
@@ -310,7 +431,7 @@ begin
         Res.Error(E.Status, E.Message);
       on E: Exception do
       begin
-        Log('ERROR ' + E.ClassName + ': ' + E.Message);
+        LogError(E.ClassName + ': ' + E.Message);
         if FDebug then
           Res.Error(500, E.ClassName + ': ' + E.Message)
         else
@@ -323,7 +444,7 @@ begin
       except
         on E: Exception do
         begin
-          Log('ERROR in finisher ' + E.ClassName + ': ' + E.Message);
+          LogError('in finisher ' + E.ClassName + ': ' + E.Message);
           if FDebug then
             Res.Error(500, E.ClassName + ': ' + E.Message)
           else
@@ -350,7 +471,7 @@ begin
     on E: Exception do
     begin
       { a broken error page must not hide the error: send it plain }
-      Log('ERROR rendering the error page ' + E.ClassName + ': ' + E.Message);
+      LogError('rendering the error page ' + E.ClassName + ': ' + E.Message);
       Res.Error(Res.Status, Res.ErrorMessage);
     end;
   end;
@@ -436,11 +557,16 @@ end;
 procedure TCastaliaApp.LogMiddleware(Req: TCastaliaRequest;
   Res: TCastaliaResponse; var Proceed: Boolean);
 begin
-  Log(Req.Method + ' ' + Req.Path);
+  FLogger.Info(Req.Method + ' ' + Req.Path);
 end;
 
 procedure TCastaliaApp.Health(Req: TCastaliaRequest; Res: TCastaliaResponse);
 begin
+  if FDraining then
+  begin
+    Res.Json(503, '{"status":"draining"}');
+    Exit;
+  end;
   Res.Json(200, '{"status":"ok","time":' +
     JsonStr(FormatDateTime('yyyy"-"mm"-"dd"T"hh":"nn":"ss', Now)) + '}');
 end;

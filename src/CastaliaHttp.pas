@@ -45,6 +45,7 @@ type
     FMethod, FPath: TCString;
     FHeaders, FQuery: TStringList;
     FScope: TCastaliaScope;
+    FRequestId: TCString;
     FUrls: TCastaliaUrlGenerator;
     FRouteName: TCString;
     FCookies: TStringList;
@@ -115,6 +116,9 @@ type
     { Request-scoped services. Set by TCastaliaApp for the duration of the
       request (owned by the app, not the request); nil for bare test requests. }
     property Scope: TCastaliaScope read FScope write FScope;
+    { Set by TCastaliaApp.Handle: the client's X-Request-Id when it is short and plain,
+      else a random one; also sent back as X-Request-Id and put in the logs. }
+    property RequestId: TCString read FRequestId write FRequestId;
     { Set by the router for the matched route; '' if the route is unnamed. }
     property RouteName: TCString read FRouteName write FRouteName;
     { Set by the router while dispatching; nil for bare test requests. }
