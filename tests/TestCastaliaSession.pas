@@ -840,33 +840,51 @@ begin
 end;
 
 procedure TTestSessionStores.MemoryRoundTrip;
+var
+  S: ISessionStore;
 begin
-  RoundTrip(TMemorySessionStore.Create(60));
+  S := TMemorySessionStore.Create(60);
+  RoundTrip(S);
 end;
 
 procedure TTestSessionStores.FileRoundTrip;
+var
+  S: ISessionStore;
 begin
-  RoundTrip(TFileSessionStore.Create(FDir, 60));
+  S := TFileSessionStore.Create(FDir, 60);
+  RoundTrip(S);
 end;
 
 procedure TTestSessionStores.MemoryRejectsBadIds;
+var
+  S: ISessionStore;
 begin
-  RejectsBadIds(TMemorySessionStore.Create(60));
+  S := TMemorySessionStore.Create(60);
+  RejectsBadIds(S);
 end;
 
 procedure TTestSessionStores.FileRejectsBadIds;
+var
+  S: ISessionStore;
 begin
-  RejectsBadIds(TFileSessionStore.Create(FDir, 60));
+  S := TFileSessionStore.Create(FDir, 60);
+  RejectsBadIds(S);
 end;
 
 procedure TTestSessionStores.MemoryExpires;
+var
+  S: ISessionStore;
 begin
-  Expires(TMemorySessionStore.Create(1));
+  S := TMemorySessionStore.Create(1);
+  Expires(S);
 end;
 
 procedure TTestSessionStores.FileExpires;
+var
+  S: ISessionStore;
 begin
-  Expires(TFileSessionStore.Create(FDir, 1));
+  S := TFileSessionStore.Create(FDir, 1);
+  Expires(S);
 end;
 
 procedure TTestSessionStores.MemoryCollect;

@@ -5,6 +5,7 @@ program CastaliaTests;
 {$APPTYPE CONSOLE}
 
 uses
+  {$IFDEF LEAKCHECK}FastMM4,{$ENDIF}
   SysUtils,
   TestFramework,
   TextTestRunner,

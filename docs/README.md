@@ -24,6 +24,7 @@ actually built.
 | [Mail](mail.md) | `CastaliaMail`, `CastaliaMailSmtp` | messages, SMTP and memory mailers, queued mail |
 | [Logging](logging.md) | `CastaliaLog`, `TCastaliaApp` | levels, console/file/JSON sinks, request id, access log, graceful stop |
 | [HTTPS](tls.md) | `TCastaliaApp.EnableTls` | TLS through OpenSSL 1.0.x, HSTS, config keys, limits |
+| [Load tests](loadtest.md) | `tests/load`, `make test-leaks`, `make load` | throughput and latency tool, FastMM leak checks, measured numbers |
 | [Security](security.md) | `TCastaliaApp.SecurityHeaders` | default headers, what was reviewed, what is left to you |
 | [Metrics](metrics.md) | `CastaliaMetrics`, `muses/metrics` | counters, gauges, histograms, Prometheus text, /metrics muse |
 | [Muses](muses.md) | `CastaliaMuse`, `magister muse:*` | compile-time plugins: IMuse, registry, install/remove/list, the Mailer muse |

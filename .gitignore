@@ -13,3 +13,5 @@
 /examples/blog/build/
 /examples/blog/blog.db
 /examples/blog/sessions/
+/tests/CastaliaTestsLeaks.dpr
+/tests/CastaliaTestsLeaks.drc

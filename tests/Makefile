@@ -54,3 +54,43 @@ $(DATABUILD)\CastaliaDataTests.exe: CastaliaDataTests.dpr TestCastaliaDataAdapte
 
 test-data: $(DATABUILD)\CastaliaDataTests.exe
 	$(DATABUILD)\CastaliaDataTests.exe
+
+# ---- Load test and leak checks (docs/loadtest.md) ----
+# FastMM4 comes from FASTMM (override with: make -DFASTMM=...). The leak builds use their own
+# options file (leaks\FastMM4Options.inc) on a copy of FastMM4.pas under build\leaks\fastmm.
+FASTMM    = C:\dev\lib\FastMM
+LEAKBUILD = build\leaks
+LOADBUILD = build\load
+LEAKFLAGS = -Q -GD -DLEAKCHECK -N$(LEAKBUILD) -E$(LEAKBUILD) -U"$(LEAKBUILD)\fastmm;$(SRC);$(MUSES);$(MUSEM);$(DUNIT);$(INDY);$(JSON4D)" -I"$(SRC);$(ACBRINC)"
+LOADFLAGS = -Q -N$(LOADBUILD) -E$(LOADBUILD) -U"$(SRC);$(INDY);$(JSON4D)" -I"$(SRC);$(ACBRINC)"
+LOADARGS  = -c 8 -n 2000 -rounds 3
+
+leaks-prepare:
+	@if not exist $(LEAKBUILD)\fastmm\nul mkdir $(LEAKBUILD)\fastmm
+	@copy /Y "$(FASTMM)\FastMM4.pas" $(LEAKBUILD)\fastmm
+	@copy /Y "$(FASTMM)\FastMM4Messages.pas" $(LEAKBUILD)\fastmm
+	@copy /Y leaks\FastMM4Options.inc $(LEAKBUILD)\fastmm
+	@if not exist $(BUILD)\nul mkdir $(BUILD)
+	@copy /Y "$(FASTMM)\FullDebugMode DLL\Precompiled\FastMM_FullDebugMode.dll" $(BUILD)
+
+# The whole DUnit suite under FastMM full debug mode: fails on any leak or memory error.
+# The exe goes to build\ (some tests find files relative to it) under another name, so the
+# program file is copied: CastaliaTestsLeaks.dpr is generated and ignored by git.
+test-leaks: leaks-prepare
+	@copy /Y CastaliaTests.dpr CastaliaTestsLeaks.dpr
+	$(DCC) $(LEAKFLAGS) -E$(BUILD) CastaliaTestsLeaks.dpr
+	leaks\run.bat $(BUILD)\CastaliaTestsLeaks.exe
+
+# Throughput and latency of the server, and heap growth over rounds.
+load-build:
+	@if not exist $(LOADBUILD)\nul mkdir $(LOADBUILD)
+	$(DCC) $(LOADFLAGS) load\CastaliaLoad.dpr
+
+# Other arguments: run $(LOADBUILD)\CastaliaLoad.exe yourself (see the top of load\CastaliaLoad.dpr).
+load: load-build
+	$(LOADBUILD)\CastaliaLoad.exe $(LOADARGS)
+
+# The same traffic under FastMM: leaks after the app is freed fail the run.
+load-leaks: leaks-prepare
+	$(DCC) $(LEAKFLAGS) -E$(BUILD) load\CastaliaLoad.dpr
+	leaks\run.bat $(BUILD)\CastaliaLoad.exe -c 4 -n 500 -rounds 3

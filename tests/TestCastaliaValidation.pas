@@ -24,6 +24,7 @@ type
     FSource: TStringList;
     FV: TCastaliaValidator;
     function Err(const AField: string): string;
+    procedure ValidateNothing;
     procedure BadRule(const AField, ARules: string);
   protected
     procedure SetUp; override;
@@ -176,6 +177,18 @@ begin
   FSource.Free;
 end;
 
+procedure TTestValidator.ValidateNothing;
+var
+  Empty: TStringList;
+begin
+  Empty := TStringList.Create;
+  try
+    FV.Validate(Empty);
+  finally
+    Empty.Free;
+  end;
+end;
+
 function TTestValidator.Err(const AField: string): string;
 begin
   if FV.Errors.IndexOfName(AField) < 0 then Result := ''
@@ -252,7 +265,7 @@ begin
   FSource.Add('t=abcd');
   CheckFalse(FV.Validate(FSource));
   CheckEquals('must be at most 3 characters', Err('t'));
-  FV.Validate(TStringList.Create);       { absent: required still applies }
+  ValidateNothing;                       { absent: required still applies }
   CheckEquals('is required', Err('t'));
 end;
 
@@ -554,7 +567,7 @@ begin
   end;
   FSource.Add('a=abcdefgh');
   Check(FV.Validate(FSource), 'the half-parsed max:3 was not kept');
-  FV.Validate(TStringList.Create);
+  ValidateNothing;
   CheckEquals(1, FV.Errors.Count, 'field z was not created');
 end;
 

@@ -1,0 +1,6 @@
+# Leaks that are not ours: one regular expression per line, matched against a whole FastMM
+# leak block of the event log (leaks\check.ps1). Lines starting with # are comments.
+# Indy 10 creates a few globals in the initialization sections of its units and never frees
+# them; their stack frames are the unit's own initialization.
+\[IdThread\.pas\]\[IdThread\]\[IdThread\]\[\d+\]
+\[IdStack\.pas\]\[IdStack\]\[IdStack\]\[\d+\]
