@@ -34,6 +34,10 @@ end;
   | `mail.timeout_ms` | `15000` |
   | `mail.helo` | `localhost` |
   | `mail.allow_plain_auth` | `false` |
+  | `mail.tls` | `none`, `starttls` (port 587) or `implicit` (port 465) |
+  | `mail.tls_verify` | `true` |
+  | `mail.ca_file` | PEM file of trusted CA certificates |
+  | `mail.ssl_lib_path` | folder with the OpenSSL DLLs |
 
 - `TMemoryMailer` keeps copies (`Count`, `Sent(i)`) and `FailNext(count, permanent, text)`
   makes the next sends fail: for tests and for development without a server.
@@ -45,9 +49,29 @@ the subject may not hold control characters, and there are limits (100 recipient
 attachments), so a CR/LF can never start a new header. A `Bcc` is in the SMTP envelope
 only, never in the headers.
 
-There is **no TLS yet**. A mailer with a user name refuses to talk to any host but the
-local machine unless `AllowPlainAuth` is set, because the password would cross the network
-in clear text. Use it for a relay on a trusted network.
+Without TLS, a mailer with a user name refuses to talk to any host but the local machine
+unless `AllowPlainAuth` is set, because the password would cross the network in clear
+text. Use that only for a relay on a trusted network.
+
+## TLS
+
+`mail.tls=starttls` upgrades the connection (and stops if the server does not offer it, so
+there is no silent fallback to clear text); `implicit` is TLS from the first byte. The
+password is sent only after the handshake. It uses Indy's OpenSSL handler, so it needs the
+32-bit **OpenSSL 1.0.x** DLLs (`libeay32.dll`, `ssleay32.dll`) next to the program or in
+`mail.ssl_lib_path` (the ACBr bundle has them in `DLLs\OpenSSL\1.0.2.21\x86`; Indy 10 on
+Delphi 7 cannot use OpenSSL 1.1 or 3). TLS 1.1 and 1.2 are enabled, older protocols are
+not. The folder is handed to Indy once per process.
+
+The server certificate is verified by default: the chain against `mail.ca_file`, and the
+host name against the certificate's DNS/IP alternative names (the CN only when there are
+none; `*.` wildcards cover one label). Delphi 7 has no system certificate store, so a
+verifying mailer **refuses to connect without `mail.ca_file`**; point it at a CA bundle
+(for example the one curl ships) or at the server's own certificate for a private relay.
+`mail.tls_verify=false` still encrypts but accepts any server, so a man in the middle
+works: say so when you use it. A failed check raises `EMailError` with `TLS:` and the
+reason (not valid for the host, issuer not in `ca_file`, expired, ...), which a queued job
+retries.
 
 ## Encoding
 
@@ -85,6 +109,6 @@ read them back over its control port. Without Python on PATH those tests do noth
 
 ## Not built
 
-TLS (STARTTLS and port 465), inline images, custom headers, a Magister `mail:test`
+TLS client certificates, OpenSSL 1.1/3, inline images, custom headers, a Magister `mail:test`
 command, a Glass Bead mail view helper, and a per-recipient result (one refusal fails the
 message).

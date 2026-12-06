@@ -9,7 +9,7 @@ kept in memory, and can be read back over a small HTTP control port.
 
 On start it prints one line to stdout and flushes it:   READY smtp=<port> control=<port>
 
-SMTP side (plain text, no TLS: STARTTLS answers 502)
+SMTP side (plain text; STARTTLS answers 502 unless --cert is given)
     EHLO/HELO, AUTH PLAIN, AUTH LOGIN, MAIL FROM, RCPT TO, DATA (dot-unstuffing), RSET,
     NOOP, VRFY, QUIT. Several messages per connection are fine.
 
@@ -24,6 +24,11 @@ Options: --require-auth (MAIL needs a successful AUTH), --user NAME:PASSWORD (re
 with none, any credentials are accepted), --no-auth (do not offer AUTH), --max-size BYTES,
 --max-rcpt N, --greeting-delay SECONDS, --host (default 127.0.0.1), --out DIR (also write
 each message as DIR/<id>.eml).
+TLS: --cert FILE (PEM with certificate and key; tests/tools/certs/localhost.pem is a
+self-signed one for CN/SAN localhost and 127.0.0.1) offers STARTTLS; --tls-port N adds a
+second listener that is TLS from the first byte (implicit, "smtps"; needs --cert; 0 = any
+free port, announced as smtps=N at the end of the READY line); --require-tls refuses AUTH
+and MAIL until the session is encrypted (530). A message records "tls": true/false.
 
 HTTP control port (JSON):
     GET    /health            -> {"ok": true}
@@ -54,6 +59,7 @@ import json
 import os
 import re
 import socketserver
+import ssl
 import sys
 import threading
 import time
@@ -130,8 +136,22 @@ def parse_message(raw_bytes):
 
 class SmtpHandler(socketserver.StreamRequestHandler):
     server_state = None  # set by MockSmtp
+    implicit_tls = False  # the listener that is encrypted from the first byte
+    tls = False
+
+    def setup(self):
+        if self.implicit_tls:
+            self.request = self.server_state.ssl_context.wrap_socket(self.request, server_side=True)
+            self.tls = True
+        super().setup()
 
     # -- plumbing ----------------------------------------------------------------
+
+    def finish(self):
+        try:
+            super().finish()
+        finally:
+            self.connection.close()   # after STARTTLS this is the ssl socket, not the one the server tracks
 
     def log(self, who, text):
         self.transcript.append("%s: %s" % (who, text))
@@ -201,6 +221,8 @@ class SmtpHandler(socketserver.StreamRequestHandler):
                 self.send("250 mock-smtp")
                 return True
             lines = ["mock-smtp greets %s" % rest, "8BITMIME", "PIPELINING"]
+            if st.ssl_context is not None and not self.tls:
+                lines.append("STARTTLS")
             max_size = st.cfg("max_size")
             lines.append("SIZE %d" % max_size if max_size else "SIZE")
             if st.cfg("offer_auth"):
@@ -224,7 +246,7 @@ class SmtpHandler(socketserver.StreamRequestHandler):
         elif verb == "VRFY":
             self.send("252 2.5.2 Cannot VRFY user, but will accept message")
         elif verb == "STARTTLS":
-            self.send("502 5.5.1 STARTTLS is not implemented by the mock server")
+            return self.do_starttls()
         elif verb == "QUIT":
             self.send("221 2.0.0 Bye")
             return False
@@ -234,10 +256,43 @@ class SmtpHandler(socketserver.StreamRequestHandler):
 
     # -- commands ----------------------------------------------------------------
 
+    def tls_missing(self):
+        if self.server_state.cfg("require_tls") and not self.tls:
+            self.send("530 5.7.0 Must issue a STARTTLS command first")
+            return True
+        return False
+
+    def do_starttls(self):
+        st = self.server_state
+        if st.ssl_context is None:
+            self.send("502 5.5.1 STARTTLS is not available: start the mock with --cert")
+            return True
+        if self.tls:
+            self.send("503 5.5.1 TLS is already active")
+            return True
+        self.send("220 2.0.0 Ready to start TLS")
+        try:
+            self.request = st.ssl_context.wrap_socket(self.connection, server_side=True)
+        except (ssl.SSLError, OSError):
+            self.log("S", "(TLS handshake failed)")
+            return False
+        self.connection = self.request
+        self.rfile = self.connection.makefile("rb", -1)
+        self.wfile = self.connection.makefile("wb", 0)
+        self.tls = True
+        # RFC 3207: forget everything learnt before the handshake
+        self.helo = None
+        self.auth_user = None
+        self.reset_transaction()
+        self.log("S", "(TLS started)")
+        return True
+
     def do_auth(self, rest):
         st = self.server_state
         if self.helo is None:
             return self.send("503 5.5.1 Say EHLO first")
+        if self.tls_missing():
+            return
         if not st.cfg("offer_auth"):
             return self.send("502 5.5.1 AUTH not offered")
         if self.auth_user is not None:
@@ -285,6 +340,8 @@ class SmtpHandler(socketserver.StreamRequestHandler):
         st = self.server_state
         if self.helo is None:
             return self.send("503 5.5.1 Say EHLO first")
+        if self.tls_missing():
+            return
         if st.cfg("require_auth") and self.auth_user is None:
             return self.send("530 5.7.0 Authentication required")
         if self.mail_from is not None:
@@ -360,6 +417,7 @@ class SmtpHandler(socketserver.StreamRequestHandler):
             "received": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z",
             "helo": self.helo,
             "auth_user": self.auth_user,
+            "tls": self.tls,
             "mail_from": mail_from,
             "rcpt_to": rcpts,
             "size": len(raw),
@@ -379,6 +437,9 @@ class SmtpHandler(socketserver.StreamRequestHandler):
 class ThreadedSmtp(socketserver.ThreadingMixIn, socketserver.TCPServer):
     allow_reuse_address = True
     daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        pass  # a client that drops or fails the handshake is not news
 
 
 class QuietHTTPServer(HTTPServer):
@@ -455,22 +516,38 @@ class MockSmtp:
 
     def __init__(self, host="127.0.0.1", port=0, control_port=0, require_auth=False,
                  users=None, offer_auth=True, max_size=0, max_rcpt=100,
-                 greeting_delay=0, out=None):
+                 greeting_delay=0, out=None, cert=None, tls_port=None, require_tls=False):
         options = {"require_auth": require_auth, "users": users or {}, "offer_auth": offer_auth,
                    "max_size": max_size, "max_rcpt": max_rcpt, "greeting_delay": greeting_delay,
-                   "out": out, "fail_next": {}}
+                   "out": out, "fail_next": {}, "require_tls": require_tls}
         self.state = State(options)
+        self.state.ssl_context = None
+        if cert:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(cert)
+            self.state.ssl_context = ctx
+        elif tls_port is not None:
+            raise ValueError("tls_port needs a cert")
         handler = type("Handler", (SmtpHandler,), {"server_state": self.state})
         control = type("Control", (ControlHandler,), {"state": self.state})
         self._smtp = ThreadedSmtp((host, port), handler)
         self._http = QuietHTTPServer((host, control_port), control)
         self.host = host
+        self._smtps = None
+        self.smtps_port = None
+        if tls_port is not None:
+            tls_handler = type("TlsHandler", (handler,), {"implicit_tls": True})
+            self._smtps = ThreadedSmtp((host, tls_port), tls_handler)
+            self.smtps_port = self._smtps.server_address[1]
         self.smtp_port = self._smtp.server_address[1]
         self.control_port = self._http.server_address[1]
         self._threads = []
 
+    def _servers(self):
+        return [s for s in (self._smtp, self._smtps, self._http) if s is not None]
+
     def start(self):
-        for server in (self._smtp, self._http):
+        for server in self._servers():
             t = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02},
                                  daemon=True)
             t.start()
@@ -478,7 +555,7 @@ class MockSmtp:
         return self
 
     def stop(self):
-        for server in (self._smtp, self._http):
+        for server in self._servers():
             server.shutdown()
             server.server_close()
 
@@ -501,7 +578,13 @@ def main(argv=None):
     p.add_argument("--max-rcpt", type=int, default=100)
     p.add_argument("--greeting-delay", type=float, default=0, metavar="SECONDS")
     p.add_argument("--out", help="also write each message to DIR/<id>.eml")
+    p.add_argument("--cert", metavar="PEM", help="certificate and key in one PEM file: offers STARTTLS")
+    p.add_argument("--tls-port", type=int, default=None, metavar="PORT",
+                   help="also listen with TLS from the first byte (needs --cert; 0 = any free port)")
+    p.add_argument("--require-tls", action="store_true", help="530 for AUTH/MAIL before TLS")
     a = p.parse_args(argv)
+    if a.tls_port is not None and not a.cert:
+        p.error("--tls-port needs --cert")
 
     users = {}
     for item in a.user:
@@ -513,8 +596,12 @@ def main(argv=None):
     if control is None:
         control = 0 if a.port == 0 else a.port + 1
     server = MockSmtp(a.host, a.port, control, a.require_auth, users, not a.no_auth,
-                      a.max_size, a.max_rcpt, a.greeting_delay, a.out).start()
-    print("READY smtp=%d control=%d" % (server.smtp_port, server.control_port), flush=True)
+                      a.max_size, a.max_rcpt, a.greeting_delay, a.out, a.cert, a.tls_port,
+                      a.require_tls).start()
+    ready = "READY smtp=%d control=%d" % (server.smtp_port, server.control_port)
+    if server.smtps_port is not None:
+        ready += " smtps=%d" % server.smtps_port
+    print(ready, flush=True)
     try:
         while True:
             time.sleep(3600)

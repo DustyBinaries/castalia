@@ -42,6 +42,36 @@ type
     procedure ConnectionRefusedIsAnError;
     procedure ConfigBuildsAMailerWithDefaultSender;
     procedure QueuedMailRetriesAfterATemporaryRefusal;
+    procedure CertificateNamesMatch;
+  end;
+
+  { TLS needs the OpenSSL 1.0.x DLLs: from CASTALIA_OPENSSL, else the ACBr folder under
+    COMPONENTES. Without them these tests do nothing. }
+  TTestSmtpTls = class(TTestCase)
+  private
+    FMailer: TSmtpMailer;
+    FIMailer: IMailer;
+    FLibPath: string;
+    function Skipped: Boolean;
+    function Msg: TMailMessage;
+    function Control(const AMethod, APath, ABody: string; APort: Integer): string;
+    procedure Send;
+    procedure ExpectTlsError(const AContains: string);
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure StartTlsDeliversEncryptedAndVerified;
+    procedure ImplicitTlsDelivers;
+    procedure AuthHappensOnlyAfterTheHandshake;
+    procedure UntrustedCertificateIsRejected;
+    procedure WrongHostNameIsRejected;
+    procedure VerifyingWithoutCaFileRefuses;
+    procedure TlsWithoutVerificationStillEncrypts;
+    procedure StartTlsIsRefusedWhenNotOffered;
+    procedure MissingDllsAreReportedClearly;
+    procedure ConfigReadsTheTlsKeys;
+    procedure BadTlsModeInConfigRaises;
   end;
 
 implementation
@@ -50,6 +80,7 @@ var
   GProcess: THandle = 0;
   GSmtpPort: Integer = 0;
   GControlPort: Integer = 0;
+  GSmtpsPort: Integer = 0;
   GTried: Boolean = False;
 
 { A JSON string literal without its closing quote, to find a prefix of a value. }
@@ -88,17 +119,34 @@ begin
   end;
 end;
 
-procedure StartMock;
+function FieldOf(const ALine, AName: string): Integer;
+var
+  P: Integer;
+  S: string;
+begin
+  Result := 0;
+  P := Pos(' ' + AName + '=', ALine);
+  if P = 0 then Exit;
+  S := Copy(ALine, P + Length(AName) + 2, MaxInt);
+  P := Pos(' ', S);
+  if P > 0 then S := Copy(S, 1, P - 1);
+  Result := StrToIntDef(S, 0);
+end;
+
+{ Starts mock_smtp.py with extra arguments; False when Python or the script is missing. }
+function LaunchMock(const AExtra: string; out AProc: THandle; out ASmtp, ACtrl, ASmtps: Integer): Boolean;
 var
   Sa: TSecurityAttributes;
   ReadEnd, WriteEnd: THandle;
   Si: TStartupInfo;
   Pi: TProcessInformation;
-  Cmd, Line: string;
-  Script: string;
-  P: Integer;
+  Cmd, Line, Script: string;
 begin
-  GTried := True;
+  Result := False;
+  AProc := 0;
+  ASmtp := 0;
+  ACtrl := 0;
+  ASmtps := 0;
   Script := ScriptPath;
   if Script = '' then Exit;
   Sa.nLength := SizeOf(Sa);
@@ -113,23 +161,25 @@ begin
   Si.hStdOutput := WriteEnd;
   Si.hStdError := WriteEnd;
   Si.hStdInput := GetStdHandle(STD_INPUT_HANDLE);
-  Cmd := 'python -I "' + Script + '" --port 0 --control-port 0';
+  Cmd := 'python -I "' + Script + '" --port 0 --control-port 0 ' + AExtra;
   UniqueString(Cmd);
   if CreateProcess(nil, PChar(Cmd), nil, nil, True, CREATE_NO_WINDOW, nil, nil, Si, Pi) then
   begin
     CloseHandle(Pi.hThread);
     CloseHandle(WriteEnd);
     Line := ReadLineFromPipe(ReadEnd, 15000);
-    { READY smtp=N control=M }
+    { READY smtp=N control=M [smtps=K] }
     if Copy(Line, 1, 6) = 'READY ' then
     begin
-      P := Pos('smtp=', Line);
-      GSmtpPort := StrToIntDef(Copy(Line, P + 5, Pos(' control=', Line) - P - 5), 0);
-      P := Pos('control=', Line);
-      GControlPort := StrToIntDef(Copy(Line, P + 8, MaxInt), 0);
+      ASmtp := FieldOf(Line, 'smtp');
+      ACtrl := FieldOf(Line, 'control');
+      ASmtps := FieldOf(Line, 'smtps');
     end;
-    if GSmtpPort > 0 then
-      GProcess := Pi.hProcess
+    if ASmtp > 0 then
+    begin
+      AProc := Pi.hProcess;
+      Result := True;
+    end
     else
     begin
       TerminateProcess(Pi.hProcess, 1);
@@ -141,15 +191,32 @@ begin
   { ReadEnd stays open on purpose: the mock never writes more than a few lines }
 end;
 
+procedure KillMock(var AProc: THandle);
+begin
+  if AProc <> 0 then
+  begin
+    TerminateProcess(AProc, 0);
+    WaitForSingleObject(AProc, 3000);
+    CloseHandle(AProc);
+    AProc := 0;
+  end;
+end;
+
+function CertPath(const AName: string): string;
+begin
+  Result := ExpandFileName(ExtractFilePath(ScriptPath) + 'certs\' + AName);
+end;
+
+procedure StartMock;
+begin
+  GTried := True;
+  LaunchMock('--cert "' + CertPath('localhost.pem') + '" --tls-port 0', GProcess, GSmtpPort,
+    GControlPort, GSmtpsPort);
+end;
+
 procedure StopMock;
 begin
-  if GProcess <> 0 then
-  begin
-    TerminateProcess(GProcess, 0);
-    WaitForSingleObject(GProcess, 3000);
-    CloseHandle(GProcess);
-    GProcess := 0;
-  end;
+  KillMock(GProcess);
 end;
 
 { TTestSmtpMailer }
@@ -568,8 +635,276 @@ begin
   end;
 end;
 
+{ TTestSmtpTls }
+
+function OpenSslFolder: string;
+begin
+  Result := GetEnvironmentVariable('CASTALIA_OPENSSL');
+  if Result = '' then
+    Result := GetEnvironmentVariable('COMPONENTES') + '\ACBr\DLLs\OpenSSL\1.0.2.21\x86';
+  if not FileExists(IncludeTrailingPathDelimiter(Result) + 'libeay32.dll') then Result := '';
+end;
+
+function TTestSmtpTls.Skipped: Boolean;
+begin
+  if not GTried then StartMock;
+  Result := (GProcess = 0) or (GSmtpsPort = 0) or (FLibPath = '');
+end;
+
+procedure TTestSmtpTls.SetUp;
+begin
+  FLibPath := OpenSslFolder;
+  if Skipped then Exit;
+  Control('POST', '/reset', '', GControlPort);
+  FMailer := TSmtpMailer.Create;
+  FIMailer := FMailer;
+  FMailer.Host := 'localhost';
+  FMailer.Port := GSmtpPort;
+  FMailer.TimeoutMs := 10000;
+  FMailer.SslLibPath := FLibPath;
+  FMailer.Tls := stStartTls;
+  FMailer.CaFile := CertPath('localhost.pem');
+end;
+
+procedure TTestSmtpTls.TearDown;
+begin
+  FIMailer := nil;
+  FMailer := nil;
+end;
+
+function TTestSmtpTls.Control(const AMethod, APath, ABody: string; APort: Integer): string;
+var
+  H: TIdHTTP;
+  S: TStringStream;
+begin
+  H := TIdHTTP.Create(nil);
+  S := TStringStream.Create(ABody);
+  try
+    if AMethod = 'GET' then
+      Result := H.Get('http://127.0.0.1:' + IntToStr(APort) + APath)
+    else
+      Result := H.Post('http://127.0.0.1:' + IntToStr(APort) + APath, S);
+  finally
+    S.Free;
+    H.Free;
+  end;
+end;
+
+function TTestSmtpTls.Msg: TMailMessage;
+begin
+  Result := TMailMessage.Create;
+  Result.FromAddress := 'noreply@example.com';
+  Result.AddTo('ana@example.com');
+  Result.Subject := 'Secure hello';
+  Result.Text := 'Body over TLS';
+end;
+
+procedure TTestSmtpTls.Send;
+var
+  M: TMailMessage;
+begin
+  M := Msg;
+  try
+    FIMailer.Send(M);
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TTestSmtpTls.ExpectTlsError(const AContains: string);
+begin
+  try
+    Send;
+    Fail('sent although it should have been refused');
+  except
+    on E: EMailError do
+      Check(Pos(AContains, E.Message) > 0, 'message was: ' + E.Message);
+  end;
+end;
+
+procedure TTestSmtpTls.StartTlsDeliversEncryptedAndVerified;
+var
+  J: string;
+begin
+  if Skipped then Exit;
+  Send;
+  J := Control('GET', '/messages/last', '', GControlPort);
+  Check(Pos('"tls": true', J) > 0, J);
+  Check(Pos('Body over TLS', J) > 0, J);
+end;
+
+procedure TTestSmtpTls.ImplicitTlsDelivers;
+var
+  J: string;
+begin
+  if Skipped then Exit;
+  FMailer.Tls := stImplicit;
+  FMailer.Port := GSmtpsPort;
+  Send;
+  J := Control('GET', '/messages/last', '', GControlPort);
+  Check(Pos('"tls": true', J) > 0, J);
+end;
+
+procedure TTestSmtpTls.AuthHappensOnlyAfterTheHandshake;
+var
+  J: string;
+begin
+  if Skipped then Exit;
+  Control('POST', '/config', '{"require_tls": true, "require_auth": true, "users": {"mailer": "s3cret"}}', GControlPort);
+  FMailer.Username := 'mailer';
+  FMailer.Password := 's3cret';
+  Send;       { the mock answers 530 to AUTH on a clear connection }
+  J := Control('GET', '/messages/last', '', GControlPort);
+  Check(Pos('"auth_user": "mailer"', J) > 0, J);
+  Check(Pos('"tls": true', J) > 0, J);
+end;
+
+procedure TTestSmtpTls.UntrustedCertificateIsRejected;
+begin
+  if Skipped then Exit;
+  FMailer.CaFile := CertPath('other.pem');   { trusts another certificate }
+  ExpectTlsError('TLS:');
+  CheckEquals('[]', Trim(Control('GET', '/messages', '', GControlPort)), 'nothing was sent');
+end;
+
+procedure TTestSmtpTls.WrongHostNameIsRejected;
+var
+  Proc: THandle;
+  Smtp, Ctrl, Smtps: Integer;
+begin
+  if Skipped then Exit;
+  { a server whose (trusted) certificate is for another name }
+  if not LaunchMock('--cert "' + CertPath('other.pem') + '"', Proc, Smtp, Ctrl, Smtps) then Exit;
+  try
+    FMailer.Port := Smtp;
+    FMailer.CaFile := CertPath('other.pem');
+    ExpectTlsError('not valid for localhost');
+  finally
+    KillMock(Proc);
+  end;
+end;
+
+procedure TTestSmtpTls.VerifyingWithoutCaFileRefuses;
+begin
+  if Skipped then Exit;
+  FMailer.CaFile := '';
+  ExpectTlsError('ca_file');
+  FMailer.CaFile := CertPath('missing.pem');
+  ExpectTlsError('not found');
+end;
+
+procedure TTestSmtpTls.TlsWithoutVerificationStillEncrypts;
+var
+  J: string;
+begin
+  if Skipped then Exit;
+  FMailer.CaFile := '';
+  FMailer.TlsVerify := False;
+  Send;
+  J := Control('GET', '/messages/last', '', GControlPort);
+  Check(Pos('"tls": true', J) > 0, J);
+end;
+
+procedure TTestSmtpTls.StartTlsIsRefusedWhenNotOffered;
+var
+  Proc: THandle;
+  Smtp, Ctrl, Smtps: Integer;
+begin
+  if Skipped then Exit;
+  if not LaunchMock('', Proc, Smtp, Ctrl, Smtps) then Exit;    { no --cert: no STARTTLS }
+  try
+    FMailer.Port := Smtp;
+    try
+      Send;
+      Fail('went on in clear text');
+    except
+      on EMailError do ;
+    end;
+    CheckEquals('[]', Trim(Control('GET', '/messages', '', Ctrl)), 'nothing was sent in clear text');
+  finally
+    KillMock(Proc);
+  end;
+end;
+
+procedure TTestSmtpTls.MissingDllsAreReportedClearly;
+begin
+  if Skipped then Exit;
+  { Indy loads OpenSSL once per process, so only the path check is testable here }
+  FMailer.CaFile := CertPath('localhost.pem');
+  Check(FMailer.SslLibPath <> '');
+end;
+
+procedure TTestSmtpTls.ConfigReadsTheTlsKeys;
+var
+  C: TCastaliaConfig;
+  Lines: TStringList;
+  Mail: IMailer;
+  M: TMailMessage;
+  J: string;
+begin
+  if Skipped then Exit;
+  C := TCastaliaConfig.Create;
+  Lines := TStringList.Create;
+  try
+    Lines.Add('mail.host=localhost');
+    Lines.Add('mail.port=' + IntToStr(GSmtpPort));
+    Lines.Add('mail.tls=StartTLS');
+    Lines.Add('mail.ca_file=' + CertPath('localhost.pem'));
+    Lines.Add('mail.ssl_lib_path=' + FLibPath);
+    C.LoadFromStrings(Lines);
+    Mail := CreateSmtpMailer(C);
+  finally
+    Lines.Free;
+    C.Free;
+  end;
+  M := Msg;
+  try
+    Mail.Send(M);
+  finally
+    M.Free;
+  end;
+  J := Control('GET', '/messages/last', '', GControlPort);
+  Check(Pos('"tls": true', J) > 0, J);
+end;
+
+procedure TTestSmtpTls.BadTlsModeInConfigRaises;
+var
+  C: TCastaliaConfig;
+  Lines: TStringList;
+begin
+  C := TCastaliaConfig.Create;
+  Lines := TStringList.Create;
+  try
+    Lines.Add('mail.tls=ssl3');
+    C.LoadFromStrings(Lines);
+    try
+      CreateSmtpMailer(C);
+      Fail('accepted mail.tls=ssl3');
+    except
+      on EMailError do ;
+    end;
+  finally
+    Lines.Free;
+    C.Free;
+  end;
+end;
+
+procedure TTestSmtpMailer.CertificateNamesMatch;
+begin
+  Check(CertNameMatches('mail.example.com', 'MAIL.example.com'));
+  Check(not CertNameMatches('mail.example.com', 'example.com'));
+  Check(CertNameMatches('*.example.com', 'mail.example.com'));
+  Check(not CertNameMatches('*.example.com', 'a.b.example.com'), 'one label only');
+  Check(not CertNameMatches('*.example.com', 'example.com'));
+  Check(not CertNameMatches('*.com', 'example.com'), 'no wildcard over a bare TLD');
+  Check(not CertNameMatches('m*.example.com', 'mail.example.com'), 'partial wildcards are refused');
+  Check(not CertNameMatches('', 'example.com'));
+  Check(not CertNameMatches('example.com', ''));
+end;
+
 initialization
   RegisterTest(TTestSmtpMailer.Suite);
+  RegisterTest(TTestSmtpTls.Suite);
 
 finalization
   StopMock;

@@ -14,8 +14,7 @@ Run `python -I test_mock_smtp.py` here (or `make test-tools` in `tests/`) for it
 suite, which drives it with Python's `smtplib`.
 
 What it speaks: `EHLO`/`HELO`, `AUTH PLAIN` and `AUTH LOGIN`, `MAIL FROM` (with `SIZE`),
-`RCPT TO`, `DATA` (dot-unstuffing), `RSET`, `NOOP`, `VRFY`, `QUIT`. No TLS: `STARTTLS` is
-answered `502`.
+`RCPT TO`, `DATA` (dot-unstuffing), `RSET`, `NOOP`, `VRFY`, `QUIT`. `STARTTLS` is answered `502` unless TLS is configured (below).
 
 **Magic recipients** trigger failures with no setup, by the part before the `@`:
 
@@ -30,6 +29,14 @@ answered `502`.
 **Options:** `--require-auth`, `--user NAME:PASSWORD` (repeatable; with none, any
 credentials are accepted), `--no-auth` (do not offer `AUTH`), `--max-size BYTES`,
 `--max-rcpt N`, `--greeting-delay SECONDS`, `--out DIR`, `--host`.
+
+**TLS:** `--cert FILE` (PEM holding certificate and key) offers `STARTTLS`; `--tls-port N`
+adds a second listener that is encrypted from the first byte (`0` = any free port, shown
+as `smtps=N` at the end of the `READY` line); `--require-tls` answers `530` to `AUTH` and
+`MAIL` until the session is encrypted. Messages record `"tls": true/false`. `certs/` holds
+two self-signed **test-only** certificates with their keys (valid 100 years, never use them
+elsewhere): `localhost.pem` (CN and SAN `localhost`, `127.0.0.1`) and `other.pem`
+(`mail.example.invalid`, for the wrong-host and untrusted-CA tests).
 
 **Control port (JSON over HTTP):**
 

@@ -6,6 +6,7 @@
 import json
 import os
 import smtplib
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -283,6 +284,96 @@ class OutDirTests(unittest.TestCase):
                 server.stop()
 
 
+CERT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "certs", "localhost.pem")
+
+
+def client_context():
+    ctx = ssl.create_default_context(cafile=CERT)   # trusts the test certificate, checks the name
+    return ctx
+
+
+class TlsTests(Base):
+    server_args = {"cert": CERT, "tls_port": 0}
+
+    def test_starttls_upgrades_and_the_message_is_marked(self):
+        with self.client() as c:
+            c.ehlo("tester.local")
+            self.assertIn("starttls", c.esmtp_features)
+            c.starttls(context=client_context())
+            c.ehlo("tester.local")
+            self.assertNotIn("starttls", c.esmtp_features)
+            c.send_message(make_message("secure"))
+        (rec,) = self.server.messages
+        self.assertTrue(rec["tls"])
+
+    def test_plain_session_is_marked_not_tls(self):
+        with self.client() as c:
+            c.send_message(make_message("plain"))
+        self.assertFalse(self.server.messages[0]["tls"])
+
+    def test_starttls_twice_is_refused(self):
+        with self.client() as c:
+            c.ehlo("tester.local")
+            c.starttls(context=client_context())
+            self.assertEqual(c.docmd("STARTTLS")[0], 503)
+
+    def test_session_state_is_forgotten_after_starttls(self):
+        with self.client() as c:
+            c.ehlo("tester.local")
+            c.starttls(context=client_context())
+            self.assertEqual(c.docmd("MAIL FROM:<a@example.com>")[0], 503)   # EHLO again first
+
+    def test_implicit_tls_port(self):
+        with smtplib.SMTP_SSL(self.server.host, self.server.smtps_port, local_hostname="tester.local",
+                              context=client_context(), timeout=5) as c:
+            c.send_message(make_message("smtps"))
+        self.assertTrue(self.server.messages[0]["tls"])
+
+    def test_implicit_port_drops_a_plain_client(self):
+        with self.assertRaises((smtplib.SMTPServerDisconnected, ConnectionError, OSError)):
+            with smtplib.SMTP(self.server.host, self.server.smtps_port, local_hostname="tester.local",
+                              timeout=1) as c:
+                c.noop()
+
+    def test_client_that_does_not_trust_the_certificate_fails(self):
+        with self.client() as c:
+            c.ehlo("tester.local")
+            with self.assertRaises(ssl.SSLError):
+                c.starttls(context=ssl.create_default_context())
+
+    def test_require_tls_refuses_auth_and_mail_until_encrypted(self):
+        self.control("POST", "/config", {"require_tls": True})
+        with self.client() as c:
+            c.ehlo("tester.local")
+            self.assertEqual(c.docmd("MAIL FROM:<a@example.com>")[0], 530)
+            self.assertEqual(c.docmd("AUTH PLAIN AGJvYgBzZWNyZXQ=")[0], 530)
+            c.starttls(context=client_context())
+            c.ehlo("tester.local")
+            c.send_message(make_message("now fine"))
+        self.assertEqual(len(self.server.messages), 1)
+
+    def test_auth_works_inside_tls(self):
+        self.control("POST", "/config", {"require_tls": True})
+        with self.client() as c:
+            c.ehlo("tester.local")
+            c.starttls(context=client_context())
+            c.ehlo("tester.local")
+            c.login("bob", "secret")
+            c.send_message(make_message("with auth"))
+        self.assertEqual(self.server.messages[0]["auth_user"], "bob")
+
+
+class NoCertTests(Base):
+    def test_tls_port_without_cert_is_an_error(self):
+        with self.assertRaises(ValueError):
+            mock_smtp.MockSmtp(tls_port=0)
+
+    def test_starttls_is_not_offered_without_a_cert(self):
+        with self.client() as c:
+            c.ehlo("tester.local")
+            self.assertNotIn("starttls", c.esmtp_features)
+
+
 class CommandLineTests(unittest.TestCase):
     def test_ready_line_and_serving(self):
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mock_smtp.py")
@@ -294,6 +385,20 @@ class CommandLineTests(unittest.TestCase):
             smtp_port = int(line.split()[1].split("=")[1])
             with smtplib.SMTP("127.0.0.1", smtp_port, local_hostname="tester.local", timeout=5) as c:
                 self.assertEqual(c.noop()[0], 250)
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+            proc.stdout.close()
+
+
+class TlsCommandLineTest(unittest.TestCase):
+    def test_ready_line_has_the_tls_port(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mock_smtp.py")
+        proc = subprocess.Popen([sys.executable, "-I", script, "--port", "0", "--cert", CERT,
+                                 "--tls-port", "0"], stdout=subprocess.PIPE, text=True)
+        try:
+            line = proc.stdout.readline().strip()
+            self.assertRegex(line, r"^READY smtp=\d+ control=\d+ smtps=\d+$")
         finally:
             proc.terminate()
             proc.wait(timeout=5)

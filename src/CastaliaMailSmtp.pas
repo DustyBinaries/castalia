@@ -18,9 +18,23 @@ unit CastaliaMailSmtp;
       mail.helo           name for EHLO, default "localhost"
       mail.allow_plain_auth      see below
 
-  No TLS yet: a mailer with a user name refuses to connect to anything but the local
+      mail.tls            none (default) | starttls (port 587) | implicit (port 465)
+      mail.tls_verify     default true: check the server certificate
+      mail.ca_file        PEM file with the trusted CA certificates (needed to verify)
+      mail.ssl_lib_path   folder with libeay32.dll and ssleay32.dll (OpenSSL 1.0.x)
+
+  TLS uses Indy's OpenSSL handler, so it needs the 32-bit OpenSSL 1.0.x DLLs (TLS 1.1 and
+  1.2 are enabled, older protocols are not); their folder is process-wide (it is passed to
+  Indy once). "starttls" refuses to go on when the server does not offer it, and
+  credentials are sent only after the handshake. Verification checks the chain against
+  ca_file and the host name (alternative names, else the CN; "*." wildcards match one
+  label). There is no system certificate store on Delphi 7: without ca_file a verifying
+  mailer refuses to connect, and tls_verify=false (encryption without identity, open to a
+  man in the middle) must be asked for.
+
+  Without TLS a mailer with a user name refuses to connect to anything but the local
   machine unless AllowPlainAuth is set, because the password would cross the network in
-  clear text. Use it for a relay on a trusted network.
+  clear text. Use that for a relay on a trusted network.
 
   Errors: a 5xx reply from the server raises EMailPermanent (the queue then stops
   retrying), anything else (refused connection, timeout, 4xx) raises EMailError and a
@@ -37,6 +51,8 @@ const
   DefaultSmtpTimeoutMs = 15000;
 
 type
+  TSmtpTls = (stNone, stStartTls, stImplicit);
+
   TSmtpMailer = class(TMailerBase)
   private
     FHost: string;
@@ -46,6 +62,10 @@ type
     FTimeoutMs: Integer;
     FHeloName: string;
     FAllowPlainAuth: Boolean;
+    FTls: TSmtpTls;
+    FTlsVerify: Boolean;
+    FCaFile: string;
+    FSslLibPath: string;
   protected
     procedure DoSend(AMessage: TMailMessage); override;
   public
@@ -57,7 +77,18 @@ type
     property TimeoutMs: Integer read FTimeoutMs write FTimeoutMs;
     property HeloName: string read FHeloName write FHeloName;
     property AllowPlainAuth: Boolean read FAllowPlainAuth write FAllowPlainAuth;
+    property Tls: TSmtpTls read FTls write FTls;
+    { Default True. False encrypts without checking who answers. }
+    property TlsVerify: Boolean read FTlsVerify write FTlsVerify;
+    { PEM file of trusted CA certificates (a self-signed server certificate can be its own). }
+    property CaFile: string read FCaFile write FCaFile;
+    { Folder of libeay32.dll/ssleay32.dll; empty = the usual DLL search. }
+    property SslLibPath: string read FSslLibPath write FSslLibPath;
   end;
+
+{ Does a certificate name match the host? Case-insensitive; "*.example.com" stands for
+  exactly one label. }
+function CertNameMatches(const APattern, AHost: string): Boolean;
 
 function CreateSmtpMailer(AConfig: TCastaliaConfig): IMailer;
 { Registers CreateSmtpMailer's result as the container's IMailer singleton. }
@@ -67,7 +98,7 @@ implementation
 
 uses
   IdSMTP, IdMessage, IdText, IdAttachmentFile, IdEMailAddress, IdReplyRFC, IdException,
-  IdMessageCoderMIME, IdGlobal;
+  IdMessageCoderMIME, IdGlobal, IdSSLOpenSSL, IdSSLOpenSSLHeaders, IdExplicitTLSClientServerBase;
 
 const
   MailCharset = 'utf-8';
@@ -79,6 +110,154 @@ begin
   FPort := DefaultSmtpPort;
   FTimeoutMs := DefaultSmtpTimeoutMs;
   FHeloName := 'localhost';
+  FTlsVerify := True;
+end;
+
+function CertNameMatches(const APattern, AHost: string): Boolean;
+var
+  P, H: string;
+  Dot: Integer;
+begin
+  P := LowerCase(Trim(APattern));
+  H := LowerCase(Trim(AHost));
+  Result := False;
+  if (P = '') or (H = '') then Exit;
+  if Copy(P, 1, 2) = '*.' then
+  begin
+    Dot := Pos('.', H);
+    if Dot < 2 then Exit;
+    Result := (Pos('*', Copy(P, 3, MaxInt)) = 0) and (Copy(H, Dot + 1, MaxInt) = Copy(P, 3, MaxInt))
+      and (Pos('.', Copy(P, 3, MaxInt)) > 0);
+  end
+  else
+    Result := (Pos('*', P) = 0) and (P = H);
+end;
+
+function LooksLikeIp(const AHost: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := AHost <> '';
+  for I := 1 to Length(AHost) do
+    if not (AHost[I] in ['0'..'9', '.', ':', 'a'..'f', 'A'..'F']) then Result := False;
+end;
+
+type
+  { Checks the server's certificate in Indy's verify callback and remembers why not. }
+  TTlsVerifier = class
+  public
+    Host: string;
+    Reason: string;
+    function Verify(Certificate: TIdX509; AOk: Boolean; ADepth, AError: Integer): Boolean;
+    function HostMatches(Certificate: TIdX509): Boolean;
+  end;
+
+function VerifyErrorText(AError: Integer): string;
+begin
+  case AError of
+    9: Result := 'certificate is not valid yet';
+    10: Result := 'certificate has expired';
+    18: Result := 'self-signed certificate that is not in ca_file';
+    19: Result := 'self-signed certificate in the chain that is not in ca_file';
+    20, 21: Result := 'issuer not found in ca_file';
+  else
+    Result := 'certificate verify error ' + IntToStr(AError);
+  end;
+end;
+
+function TTlsVerifier.HostMatches(Certificate: TIdX509): Boolean;
+var
+  Info: TStrings;
+  I, P, E: Integer;
+  Line, Item, Subject: string;
+  IsIp, AnyName: Boolean;
+begin
+  Result := False;
+  AnyName := False;
+  IsIp := LooksLikeIp(Host);
+  Info := Certificate.DisplayInfo;
+  for I := 0 to Info.Count - 2 do
+    if Pos('Subject Alternative Name', Info[I]) > 0 then
+    begin
+      Line := Info[I + 1] + ',';
+      while Line <> '' do
+      begin
+        E := Pos(',', Line);
+        Item := Trim(Copy(Line, 1, E - 1));
+        Delete(Line, 1, E);
+        if (Copy(Item, 1, 4) = 'DNS:') and not IsIp then
+        begin
+          AnyName := True;
+          if CertNameMatches(Copy(Item, 5, MaxInt), Host) then Result := True;
+        end
+        else if (Copy(Item, 1, 11) = 'IP Address:') and IsIp then
+        begin
+          AnyName := True;
+          if SameText(Trim(Copy(Item, 12, MaxInt)), Host) then Result := True;
+        end;
+      end;
+    end;
+  if AnyName then Exit;
+  { no usable alternative name: the common name (RFC 2818 fallback) }
+  Subject := Certificate.Subject.OneLine;
+  P := Pos('/CN=', Subject);
+  if P > 0 then
+  begin
+    Item := Copy(Subject, P + 4, MaxInt);
+    E := Pos('/', Item);
+    if E > 0 then Item := Copy(Item, 1, E - 1);
+    Result := (not IsIp) and CertNameMatches(Item, Host);
+  end;
+end;
+
+function TTlsVerifier.Verify(Certificate: TIdX509; AOk: Boolean; ADepth, AError: Integer): Boolean;
+begin
+  Result := AOk;
+  if not AOk then
+  begin
+    if Reason = '' then Reason := VerifyErrorText(AError);
+    Exit;
+  end;
+  if ADepth = 0 then
+  begin
+    Result := HostMatches(Certificate);
+    if not Result and (Reason = '') then
+      Reason := 'certificate is not valid for ' + Host;
+  end;
+end;
+
+procedure SetupTls(ASmtp: TIdSMTP; AMailer: TSmtpMailer; AVerifier: TTlsVerifier);
+var
+  IO: TIdSSLIOHandlerSocketOpenSSL;
+begin
+  if AMailer.SslLibPath <> '' then IdOpenSSLSetLibPath(AMailer.SslLibPath);
+  if not LoadOpenSSLLibrary then
+    raise EMailError.Create('TLS needs the OpenSSL 1.0.x DLLs (libeay32.dll, ssleay32.dll)' +
+      ' next to the program or in mail.ssl_lib_path');
+  if AMailer.TlsVerify and (AMailer.CaFile = '') then
+    raise EMailError.Create('TLS verification needs mail.ca_file (PEM of trusted CAs); ' +
+      'set mail.tls_verify=false to encrypt without checking the server');
+  if AMailer.TlsVerify and not FileExists(AMailer.CaFile) then
+    raise EMailError.Create('mail.ca_file not found: ' + AMailer.CaFile);
+  IO := TIdSSLIOHandlerSocketOpenSSL.Create(ASmtp);
+  IO.SSLOptions.Method := sslvTLSv1_2;
+  IO.SSLOptions.SSLVersions := [sslvTLSv1_1, sslvTLSv1_2];
+  IO.SSLOptions.Mode := sslmClient;
+  if AMailer.TlsVerify then
+  begin
+    IO.SSLOptions.RootCertFile := AMailer.CaFile;
+    IO.SSLOptions.VerifyMode := [sslvrfPeer];
+    IO.SSLOptions.VerifyDepth := 9;
+    AVerifier.Host := AMailer.Host;
+    IO.OnVerifyPeer := AVerifier.Verify;
+  end
+  else
+    IO.SSLOptions.VerifyMode := [];
+  ASmtp.IOHandler := IO;
+  case AMailer.Tls of
+    stImplicit: ASmtp.UseTLS := utUseImplicitTLS;
+    stStartTls: ASmtp.UseTLS := utUseRequireTLS;
+  end;
 end;
 
 function IsLocalHost(const AHost: string): Boolean;
@@ -175,12 +354,15 @@ var
   Smtp: TIdSMTP;
   Msg: TIdMessage;
   Envelope: TIdEMailAddressList;
+  Verifier: TTlsVerifier;
 begin
-  if (FUsername <> '') and not FAllowPlainAuth and not IsLocalHost(FHost) then
+  if (FUsername <> '') and (FTls = stNone) and not FAllowPlainAuth and not IsLocalHost(FHost) then
     raise EMailError.Create('Refusing to send credentials to ' + FHost +
-      ' without TLS (not supported yet): set AllowPlainAuth on a trusted network');
+      ' without TLS: set mail.tls, or AllowPlainAuth on a trusted network');
+  Verifier := TTlsVerifier.Create;
   Smtp := TIdSMTP.Create(nil);
   try
+    if FTls <> stNone then SetupTls(Smtp, Self, Verifier);
     Msg := TIdMessage.Create(nil);
     try
       { Indy converts header text from the system code page, which mangles UTF-8, so the
@@ -230,25 +412,31 @@ begin
           end;
         end;
       except
+        on E: EMailError do raise;
         on E: EIdReplyRFCError do
           if (E.ErrorCode >= 500) and (E.ErrorCode <= 599) then
             raise EMailPermanent.Create(E.Message)
           else
             raise EMailError.Create(E.Message);
-        on E: EMailError do raise;
-        on E: Exception do raise EMailError.Create(E.ClassName + ': ' + E.Message);
+        on E: Exception do
+          if Verifier.Reason <> '' then
+            raise EMailError.Create('TLS: ' + Verifier.Reason)
+          else
+            raise EMailError.Create(E.ClassName + ': ' + E.Message);
       end;
     finally
       Msg.Free;
     end;
   finally
     Smtp.Free;
+    Verifier.Free;
   end;
 end;
 
 function CreateSmtpMailer(AConfig: TCastaliaConfig): IMailer;
 var
   M: TSmtpMailer;
+  Mode: string;
 begin
   M := TSmtpMailer.Create;
   Result := M;
@@ -259,6 +447,14 @@ begin
   M.TimeoutMs := AConfig.GetInt('mail.timeout_ms', M.TimeoutMs);
   M.HeloName := AConfig.Get('mail.helo', M.HeloName);
   M.AllowPlainAuth := AConfig.GetBool('mail.allow_plain_auth', False);
+  Mode := LowerCase(AConfig.Get('mail.tls', 'none'));
+  if Mode = 'none' then M.Tls := stNone
+  else if Mode = 'starttls' then M.Tls := stStartTls
+  else if Mode = 'implicit' then M.Tls := stImplicit
+  else raise EMailError.Create('mail.tls must be none, starttls or implicit, not "' + Mode + '"');
+  M.TlsVerify := AConfig.GetBool('mail.tls_verify', True);
+  M.CaFile := AConfig.Get('mail.ca_file', '');
+  M.SslLibPath := AConfig.Get('mail.ssl_lib_path', '');
   M.DefaultFrom := AConfig.Get('mail.from', '');
   M.DefaultFromName := AConfig.Get('mail.from_name', '');
 end;
