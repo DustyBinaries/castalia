@@ -19,6 +19,7 @@ uses
   BlogView in '..\examples\blog\BlogView.pas',
   BlogAuth in '..\examples\blog\BlogAuth.pas',
   BlogPost in '..\examples\blog\BlogPost.pas',
+  BlogComment in '..\examples\blog\BlogComment.pas',
   BlogController in '..\examples\blog\BlogController.pas',
   TestCastaliaPipeline in 'TestCastaliaPipeline.pas',
   TestCastaliaUploads in 'TestCastaliaUploads.pas',

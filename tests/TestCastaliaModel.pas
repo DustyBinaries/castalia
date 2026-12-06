@@ -43,6 +43,19 @@ type
     property Name: TCString read FName write FName;
   end;
 
+  TComment = class(TCastaliaModel)
+  private
+    FId: Integer;
+    FBlogPostId: Integer;
+    FAuthorId: Int64;
+    FBody: TCString;
+  published
+    property Id: Integer read FId write FId;
+    property BlogPostId: Integer read FBlogPostId write FBlogPostId;
+    property AuthorId: Int64 read FAuthorId write FAuthorId;
+    property Body: TCString read FBody write FBody;
+  end;
+
   TNamedKey = class(TCastaliaModel)
   private
     FCode: Integer;
@@ -92,6 +105,15 @@ type
     procedure FillReportsBadValues;
     procedure MissingKeyPropertyRaises;
     procedure ModelsRenderInGlassBead;
+    procedure BelongsToFindsTheParent;
+    procedure BelongsToUsesACustomProperty;
+    procedure BelongsToWithoutKeyIsNilAndRunsNoQuery;
+    procedure BelongsToMissingPropertyRaises;
+    procedure HasManyFiltersOnTheKey;
+    procedure HasManyChainsAndLoads;
+    procedure HasManyNeedsASavedModel;
+    procedure HasManyMissingPropertyRaises;
+    procedure HasOneReturnsFirstOrNil;
   end;
 
 implementation
@@ -518,6 +540,190 @@ begin
     end;
   finally
     L.Free;
+  end;
+end;
+
+procedure TTestCastaliaModel.BelongsToFindsTheParent;
+var
+  Post: TBlogPost;
+  C: TComment;
+begin
+  C := TComment.Create;
+  try
+    C.BlogPostId := 4;
+    FFake.EnqueueRow(['ID', 4, 'TITLE', 'Parent']);
+    Post := TBlogPost(C.BelongsTo(FDb, TBlogPost));
+    try
+      Check(Post <> nil, 'found');
+      CheckEquals('Parent', Post.Title);
+      Check(Pos('FROM "BLOG_POSTS" WHERE "ID" = ?', FFake.LastSql) > 0, FFake.LastSql);
+      CheckEquals(4, Integer(FFake.LastParams[0]));
+    finally
+      Post.Free;
+    end;
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TTestCastaliaModel.BelongsToUsesACustomProperty;
+var
+  C: TComment;
+  Cat: TCategory;
+begin
+  C := TComment.Create;
+  try
+    C.AuthorId := 77;
+    FFake.EnqueueRow(['ID', 77, 'NAME', 'Ann']);
+    Cat := TCategory(C.BelongsTo(FDb, TCategory, 'AuthorId'));
+    try
+      CheckEquals('Ann', Cat.Name);
+      CheckEquals(77, Integer(FFake.LastParams[0]));
+    finally
+      Cat.Free;
+    end;
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TTestCastaliaModel.BelongsToWithoutKeyIsNilAndRunsNoQuery;
+var
+  C: TComment;
+begin
+  C := TComment.Create;
+  try
+    Check(C.BelongsTo(FDb, TBlogPost) = nil);
+    CheckEquals(0, FFake.StatementCount);
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TTestCastaliaModel.BelongsToMissingPropertyRaises;
+var
+  C: TComment;
+  Raised: Boolean;
+begin
+  C := TComment.Create;
+  try
+    Raised := False;
+    try
+      C.BelongsTo(FDb, TCategory);       { no CategoryId on TComment }
+    except
+      on EModelError do Raised := True;
+    end;
+    Check(Raised, 'raised');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TTestCastaliaModel.HasManyFiltersOnTheKey;
+var
+  P: TBlogPost;
+  Q: IQuery;
+begin
+  P := TBlogPost.Create;
+  try
+    P.Id := 12;
+    Q := P.HasMany(FDb, TComment);
+    CheckEquals('SELECT * FROM "COMMENTS" WHERE "BLOG_POST_ID" = ?', Q.ToSql);
+    CheckEquals(12, Integer(Q.Param(0)));
+    Q := nil;
+    CheckEquals(0, FFake.StatementCount, 'building the query runs nothing');
+  finally
+    P.Free;
+  end;
+end;
+
+procedure TTestCastaliaModel.HasManyChainsAndLoads;
+var
+  P: TBlogPost;
+  Rows: TCastaliaRows;
+  L: TModelList;
+begin
+  Rows := TCastaliaRows.Create;
+  Rows.Add(TCastaliaRow.Create);
+  Rows.Row(0).Add('ID', 1);
+  Rows.Row(0).Add('BLOG_POST_ID', 12);
+  Rows.Row(0).Add('BODY', 'first!');
+  FFake.Enqueue(Rows);
+  P := TBlogPost.Create;
+  try
+    P.Id := 12;
+    L := AllModels(TComment, P.HasMany(FDb, TComment).OrderBy('id', 'desc'));
+    try
+      CheckEquals(1, L.Count);
+      CheckEquals('first!', TComment(L.Model(0)).Body);
+      CheckEquals(12, TComment(L.Model(0)).BlogPostId);
+      Check(Pos('WHERE "BLOG_POST_ID" = ? ORDER BY "ID" DESC', FFake.LastSql) > 0, FFake.LastSql);
+    finally
+      L.Free;
+    end;
+  finally
+    P.Free;
+  end;
+end;
+
+procedure TTestCastaliaModel.HasManyNeedsASavedModel;
+var
+  P: TBlogPost;
+  Raised: Boolean;
+begin
+  P := TBlogPost.Create;
+  try
+    Raised := False;
+    try
+      P.HasMany(FDb, TComment);
+    except
+      on EModelError do Raised := True;
+    end;
+    Check(Raised, 'raised');
+  finally
+    P.Free;
+  end;
+end;
+
+procedure TTestCastaliaModel.HasManyMissingPropertyRaises;
+var
+  C: TCategory;
+  Raised: Boolean;
+begin
+  C := TCategory.Create;
+  try
+    C.Id := 1;
+    Raised := False;
+    try
+      C.HasMany(FDb, TComment);          { no CategoryId on TComment }
+    except
+      on EModelError do Raised := True;
+    end;
+    Check(Raised, 'raised');
+    C.HasMany(FDb, TComment, 'AuthorId');   { an explicit property works }
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TTestCastaliaModel.HasOneReturnsFirstOrNil;
+var
+  P: TBlogPost;
+  C: TComment;
+begin
+  P := TBlogPost.Create;
+  try
+    P.Id := 3;
+    Check(P.HasOne(FDb, TComment) = nil, 'none');
+    FFake.EnqueueRow(['ID', 9, 'BLOG_POST_ID', 3, 'BODY', 'only']);
+    C := TComment(P.HasOne(FDb, TComment));
+    try
+      CheckEquals('only', C.Body);
+    finally
+      C.Free;
+    end;
+  finally
+    P.Free;
   end;
 end;
 

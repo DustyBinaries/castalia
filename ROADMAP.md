@@ -67,7 +67,7 @@
 ## Phase 5: Data layer
 - [x] An abstract `IConnection` driver interface so Castalia isn't tied to one component set (done: `CastaliaData`; the Zeos 7.2.4 adapter `CastaliaDataZeos` covers Firebird 2.5 and SQLite, IBX/ADO adapters are still open; per-request connections through `CastaliaDatabase`; `docs/data.md`)
 - [x] Query builder (fluent, no generics): `Table(Db, 'users').Where('age','>',18).Get` (done: `CastaliaQuery`, refcounted `IQuery`, validated identifiers, Firebird 2.5 and SQLite grammars)
-- [x] Active-record-style models via published properties (`CastaliaModel`; relations and dirty tracking are not built)
+- [x] Active-record-style models via published properties (`CastaliaModel`, with `BelongsTo`/`HasMany`/`HasOne`; eager loading, many-to-many and dirty tracking are not built)
 - [x] Migrations with a versioned history table, plus seeders (`CastaliaSchema` portable DDL, `CastaliaMigrate` with batches and per-migration transactions, `CastaliaSeed`; tested on Firebird 2.5 and SQLite)
 - [x] Transactions, parameterized queries only (SQL injection safety by default) (done: `BeginTransaction` rolls back when released uncommitted; values are always bound parameters, nested transactions and savepoints are not supported yet)
 - [x] **Exit:** CRUD plus migrations on Firebird and one other database (CRUD, migrations, models and seeders are done and tested on both, see `examples/blog`)

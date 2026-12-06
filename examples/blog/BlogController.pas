@@ -20,7 +20,7 @@ uses
   Classes, SysUtils, Variants, CastaliaStrings, CastaliaHttp, CastaliaController,
   CastaliaData, CastaliaQuery, CastaliaDatabase, CastaliaGlassBead, CastaliaValidation,
   CastaliaSession, CastaliaRouter, CastaliaModel, CastaliaDataGlass, BlogView,
-  BlogText, BlogPost;
+  BlogText, BlogPost, BlogComment;
 
 const
   PerPage = 5;
@@ -134,6 +134,7 @@ end;
 procedure TBlogController.Show;
 var
   Post: TPost;
+  Comments: TModelList;
   Data: TGlassValue;
 begin
   Post := TPost(FirstModel(TPost,
@@ -141,12 +142,19 @@ begin
   if Post = nil then
     Fail(404, 'No such post');
   try
-    Data := TGlassValue.Create(gkMap);
+    Comments := AllModels(TComment,
+      Post.HasMany(Db, TComment).OrderBy('created_at').OrderBy('id'));
     try
-      Data.Put('post', TGlassValue.CreateObject(Post));
-      ViewService.RenderPublic(Request, Response, 200, 'show', Data);
+      Data := TGlassValue.Create(gkMap);
+      try
+        Data.Put('post', TGlassValue.CreateObject(Post));
+        Data.Put('comments', ModelsToGlass(Comments));
+        ViewService.RenderPublic(Request, Response, 200, 'show', Data);
+      finally
+        Data.Free;
+      end;
     finally
-      Data.Free;
+      Comments.Free;
     end;
   finally
     Post.Free;

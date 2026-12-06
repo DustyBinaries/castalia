@@ -22,7 +22,7 @@ set CASTALIA_DB_LIBRARY=C:\path\to\sqlite3.dll     # a 32-bit sqlite3.dll
 build\CastaliaBlog.exe    # run from this directory; port 8082
 ```
 
-The table comes from migrations (`BlogMigrations`), applied at start (set `db.auto_migrate=false` or `CASTALIA_DB_AUTO_MIGRATE=false` to apply them yourself with `magister migrate` or `CastaliaBlog.exe -castalia-migrate`). `db.auto_seed=true` (`CASTALIA_DB_AUTO_SEED`) or `magister db:seed` adds a welcome post (`BlogSeeders`). The admin user is `admin`; set
+The table comes from migrations (`BlogMigrations`), applied at start (set `db.auto_migrate=false` or `CASTALIA_DB_AUTO_MIGRATE=false` to apply them yourself with `magister migrate` or `CastaliaBlog.exe -castalia-migrate`). Posts have comments (`BlogComment`, read through `Post.HasMany`); there is no form to add one yet. `db.auto_seed=true` (`CASTALIA_DB_AUTO_SEED`) or `magister db:seed` adds a welcome post (`BlogSeeders`). The admin user is `admin`; set
 `CASTALIA_AUTH_PASSWORD`, otherwise a password is generated and printed. Set
 `CASTALIA_APP_KEY` to a long random string for anything but local play.
 

@@ -6,5 +6,16 @@
   <p class="meta">{{ post.date }}</p>
   <div class="body">{{ post.body }}</div>
 </article>
+@if(comments)
+<section class="comments">
+  <h2>Comments</h2>
+  @foreach(comments as c)
+  <div class="comment">
+    <p class="meta">{{ c.author }}, {{ c.date }}</p>
+    <div>{{ c.body }}</div>
+  </div>
+  @endforeach
+</section>
+@endif
 <p><a href="/">&larr; All posts</a></p>
 @endsection

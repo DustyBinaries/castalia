@@ -39,6 +39,7 @@ uses
   BlogView in 'BlogView.pas',
   BlogAuth in 'BlogAuth.pas',
   BlogPost in 'BlogPost.pas',
+  BlogComment in 'BlogComment.pas',
   BlogController in 'BlogController.pas';
 
 var

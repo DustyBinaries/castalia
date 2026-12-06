@@ -53,6 +53,7 @@ type
     procedure HomePagination;
     procedure PublicPagesSetNoCookie;
     procedure ShowRendersThePost;
+    procedure ShowListsTheCommentsAndEscapesThem;
     procedure ShowUnknownSlugIsAnHtml404;
     procedure AdminNeedsALogin;
     procedure CreateWithoutTokenIsForbidden;
@@ -325,8 +326,34 @@ begin
   CheckEquals(200, R.Status);
   Check(Pos('<h1>Hello &lt;i&gt;there&lt;/i&gt;</h1>', R.Body) > 0);
   Check(Pos('a &amp; b', R.Body) > 0);
-  CheckEquals('SELECT * FROM "posts" WHERE "slug" = ? AND "published" = ? LIMIT 1', FFake.LastSql);
-  CheckEquals('hello', VarToStr(FFake.LastParams[0]));
+  CheckEquals('SELECT * FROM "posts" WHERE "slug" = ? AND "published" = ? LIMIT 1',
+    FFake.SqlAt(0));
+  CheckEquals('hello', VarToStr(FFake.ParamsAt(0)[0]));
+  CheckEquals('SELECT * FROM "comments" WHERE "post_id" = ? ORDER BY "created_at" ASC, "id" ASC',
+    FFake.SqlAt(1), 'comments come through the relation');
+  CheckEquals(1, Integer(FFake.ParamsAt(1)[0]), 'filtered on the post key');
+  Check(Pos('class="comments"', R.Body) = 0, 'no comments, no section');
+end;
+
+procedure TTestBlog.ShowListsTheCommentsAndEscapesThem;
+var
+  R: TCastaliaResponse;
+  Rows: TCastaliaRows;
+begin
+  QueuePost('hello', 'Hello', 'text');
+  Rows := TCastaliaRows.Create;
+  Rows.Add(TCastaliaRow.Create);
+  Rows.Row(0).Add('id', 1);
+  Rows.Row(0).Add('post_id', 1);
+  Rows.Row(0).Add('author', 'Eve <b>');
+  Rows.Row(0).Add('body', 'nice & short');
+  Rows.Row(0).Add('created_at', EncodeDate(2026, 12, 5));
+  FFake.Enqueue(Rows);
+  R := Page('/posts/hello');
+  CheckEquals(200, R.Status);
+  Check(Pos('<h2>Comments</h2>', R.Body) > 0, 'section');
+  Check(Pos('Eve &lt;b&gt;, 2026-12-05', R.Body) > 0, 'author and date escaped');
+  Check(Pos('nice &amp; short', R.Body) > 0, 'body escaped');
 end;
 
 procedure TTestBlog.ShowUnknownSlugIsAnHtml404;

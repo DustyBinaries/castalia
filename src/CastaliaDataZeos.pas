@@ -56,6 +56,7 @@ type
     FConn: IZConnection;
     FDialect: TDialect;
     FInTx: Boolean;
+    procedure RunPlain(const ASql: string);
     function Prepare(const ASql: TCString; const AParams: array of Variant): IZPreparedStatement;
     procedure Bind(const AStmt: IZPreparedStatement; AIndex: Integer; const AValue: Variant);
     function ReadRows(const ARs: IZResultSet): TCastaliaRows;
@@ -315,11 +316,26 @@ begin
   end;
 end;
 
+{ SQLite transactions are plain BEGIN/COMMIT/ROLLBACK statements: Zeos 7.2.4 keeps one
+  prepared BEGIN and re-steps it after every COMMIT, which fails with "SQL logic error"
+  once the schema has changed inside the transaction (CREATE INDEX does that). }
+procedure TZeosConnection.RunPlain(const ASql: string);
+var
+  Stmt: IZStatement;
+begin
+  Stmt := FConn.CreateStatement;
+  Stmt.ExecuteUpdate(ASql);
+  Stmt.Close;
+end;
+
 function TZeosConnection.BeginTransaction: ITransaction;
 begin
   if FInTx then raise EDataError.Create('A transaction is already open');
   try
-    FConn.SetAutoCommit(False);
+    if FDialect = dSQLite then
+      RunPlain('BEGIN')
+    else
+      FConn.SetAutoCommit(False);
   except
     on E: Exception do raise Wrap(E, '');
   end;
@@ -336,6 +352,11 @@ procedure TZeosConnection.Finish(ACommit: Boolean);
 begin
   FInTx := False;
   try
+    if FDialect = dSQLite then
+    begin
+      if ACommit then RunPlain('COMMIT') else RunPlain('ROLLBACK');
+      Exit;
+    end;
     try
       if ACommit then FConn.Commit else FConn.Rollback;
     finally

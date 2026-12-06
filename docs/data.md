@@ -1,6 +1,6 @@
 # Data layer (Phase 5)
 
-Status: **steps 1 to 6 built** (seeders: `CastaliaSeed`) (models: `CastaliaModel`, `TCastaliaModel`) (migrations: `CastaliaSchema`, `CastaliaMigrate`, Magister `make:migration`/`migrate*`) (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, `CastaliaDataZeos`). Query tests in `tests/TestCastaliaQuery.pas` need no database; adapter tests in `tests/TestCastaliaDataAdapters.pas` run against SQLite and Firebird 2.5 (`make test-data`, below). Not built yet: relations, dirty tracking. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
+Status: **steps 1 to 6 built** (seeders: `CastaliaSeed`) (models: `CastaliaModel`, `TCastaliaModel`) (migrations: `CastaliaSchema`, `CastaliaMigrate`, Magister `make:migration`/`migrate*`) (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, `CastaliaDataZeos`). Query tests in `tests/TestCastaliaQuery.pas` need no database; adapter tests in `tests/TestCastaliaDataAdapters.pas` run against SQLite and Firebird 2.5 (`make test-data`, below). Not built yet: eager loading, many-to-many, dirty tracking. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
 
 ## Goals and non-goals
 
@@ -208,7 +208,18 @@ A model is a class with published properties, one per column:
 - **Ownership.** Finders return `TCastaliaModel` (D7 has no generics), so you cast. The caller frees models; `TModelList` owns its items. `ModelsToGlass(List)` makes a Glass Bead list that refers to the models, so keep the list alive until the view is rendered.
 - **Mass assignment.** Never implicit: `Post.Fill(Source, 'title,body', Errors)` (or the controller's `Bind(Post, 'title,body')`) sets only the names you list.
 - **D7 gotcha.** RTTI lists published properties alphabetically, not in declaration order, so the column order in generated SQL is alphabetical. Do not depend on it.
-- **Not built.** Relations (`HasMany`/`BelongsTo`), dirty tracking (update writes every mapped column except the key and `CreatedAt`), soft deletes, events, casting beyond the types above. A model class needs `{$M+}` only if it does not descend from `TCastaliaModel` (which is a `TPersistent`).
+- **Relations.** Three calls on a model, with the foreign key as an ordinary published Integer/Int64 property on the child:
+
+  ```pascal
+  Post := TPost(FindModel(Db, TPost, 7));
+  Comments := AllModels(TComment, Post.HasMany(Db, TComment).OrderBy('created_at'));
+  N := Post.HasMany(Db, TComment).Count;                  // HasMany returns an IQuery
+  First := TComment(Post.HasOne(Db, TComment));           // nil when none
+  Owner := TPost(Comment.BelongsTo(Db, TPost));           // nil when PostId = 0 or the row is gone
+  ```
+
+  Defaults: `HasMany`/`HasOne` filter the child on `<OwnClass>Id` (`TPost` gives `TComment.PostId`, column `post_id`), `BelongsTo` reads `<ParentClass>Id` on the model (`TPost.CategoryId` for a `TCategory`). Pass the property name as the last argument to use another (`'AuthorId'`). A missing or non-integer property, or `HasMany` on a model that was never saved, raises `EModelError` (no query runs until you load). Because `HasMany` is a query you can chain `Where`, `OrderBy`, `Limit`, `Paginate`, `Count`. The blog's post page lists comments this way (`BlogComment`).
+- **Not built.** Eager loading (a list of posts loading their comments in one query, so a loop calling `HasMany` per post is one query each), many-to-many and pivot tables, cascading deletes (delete children yourself, or use a foreign key in the migration), dirty tracking (update writes every mapped column except the key and `CreatedAt`), soft deletes, events, casting beyond the types above. A model class needs `{$M+}` only if it does not descend from `TCastaliaModel` (which is a `TPersistent`).
 - `magister make:model` writes a `TCastaliaModel` subclass (adding an `Id` key if `--fields` has none). The blog's `TPost` (`examples/blog/BlogPost.pas`) is the reference.
 
 ## Testing plan

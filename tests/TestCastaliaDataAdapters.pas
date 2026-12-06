@@ -16,7 +16,7 @@ uses
   SysUtils, Variants, TestFramework, CastaliaStrings, CastaliaData,
   Classes, CastaliaConfig, CastaliaContainer, CastaliaDatabase,
   CastaliaQuery, CastaliaSchema, CastaliaMigrate, CastaliaDataZeos, CastaliaModel,
-  CastaliaSeed, BlogMigrations, BlogSeeders, BlogPost;
+  CastaliaSeed, BlogMigrations, BlogSeeders, BlogPost, BlogComment;
 
 type
   TAdapterTests = class(TTestCase)
@@ -69,6 +69,7 @@ type
     procedure BlogMigrationsWork;
     procedure ModelRoundTrip;
     procedure BlogSeederIsRepeatable;
+    procedure RelationsRoundTrip;
   end;
 
   TSqliteMigrationTests = class(TMigrationTests)
@@ -423,7 +424,8 @@ begin
         except
           on EDataError do ;
         end;
-    S.DropTable('posts');
+    if S.HasTable('comments') then S.DropTable('comments');
+    if S.HasTable('posts') then S.DropTable('posts');
   except
     on EDataError do ;
   end;
@@ -784,7 +786,7 @@ begin
   M := NewMigrator;
   try
     RegisterBlogMigrations(M);
-    CheckEquals(1, M.Migrate);
+    CheckEquals(3, M.Migrate, 'posts, comments, comments index');
     A := Table(FDb, 'posts').Insert(['slug', 'one', 'title', 'One', 'body', 'b',
       'created_at', Now]);
     B := Table(FDb, 'posts').Insert(['slug', 'two', 'title', 'Two', 'body', 'b',
@@ -798,8 +800,8 @@ begin
     except
       on EDataError do ;
     end;
-    CheckEquals(1, M.Rollback);
-    CheckEquals('', Tables(['posts']));
+    CheckEquals(3, M.Rollback);
+    CheckEquals('', Tables(['posts', 'comments']));
   finally
     M.Free;
   end;
@@ -895,6 +897,76 @@ begin
       Check(P.Body <> '', 'long text stored');
     finally
       P.Free;
+    end;
+  finally
+    Seeds.Free;
+    M.Free;
+  end;
+end;
+
+procedure TMigrationTests.RelationsRoundTrip;
+var
+  M: TMigrator;
+  Seeds: TSeederRunner;
+  Post: TPost;
+  Parent: TCastaliaModel;
+  C, Extra: TComment;
+  L: TModelList;
+begin
+  M := NewMigrator;
+  Seeds := TSeederRunner.Create(FDb);
+  try
+    RegisterBlogMigrations(M);
+    M.Migrate;
+    RegisterBlogSeeders(Seeds);
+    Seeds.Run;
+    Post := TPost(FirstModel(TPost, ModelQuery(FDb, TPost).Where('slug', 'welcome')));
+    try
+      Extra := TComment.Create;
+      try
+        Extra.PostId := Post.Id;
+        Extra.Author := 'Jos' + #$C3#$A9;
+        Extra.Body := 'second';
+        Extra.Save(FDb);
+      finally
+        Extra.Free;
+      end;
+      { another post's comment must not show up }
+      Extra := TComment.Create;
+      try
+        Extra.PostId := Post.Id + 1000;
+        Extra.Author := 'Other';
+        Extra.Body := 'elsewhere';
+        Extra.Save(FDb);
+      finally
+        Extra.Free;
+      end;
+
+      L := AllModels(TComment, Post.HasMany(FDb, TComment).OrderBy('id'));
+      try
+        CheckEquals(2, L.Count, 'only this post''s comments');
+        CheckEquals('Castalia', TComment(L.Model(0)).Author);
+        CheckEquals('Jos' + #$C3#$A9, TComment(L.Model(1)).Author);
+        CheckEquals(Post.Id, TComment(L.Model(1)).PostId);
+        Parent := L.Model(1).BelongsTo(FDb, TPost);
+        try
+          Check(Parent <> nil, 'parent found');
+          CheckEquals(Post.Id, TPost(Parent).Id);
+        finally
+          Parent.Free;
+        end;
+      finally
+        L.Free;
+      end;
+      CheckEquals(2, Post.HasMany(FDb, TComment).Count);
+      C := TComment(Post.HasOne(FDb, TComment));
+      try
+        Check(C <> nil, 'has one');
+      finally
+        C.Free;
+      end;
+    finally
+      Post.Free;
     end;
   finally
     Seeds.Free;

@@ -42,6 +42,9 @@ uses
 type
   EModelError = class(EDataError);
 
+  TCastaliaModel = class;
+  TCastaliaModelClass = class of TCastaliaModel;
+
   TCastaliaModel = class(TPersistent)
   public
     { snake_case plural of the class name. }
@@ -62,13 +65,26 @@ type
     procedure Delete(const ADb: IConnection);
     { Reloads from the database; False when the row is gone. }
     function Refresh(const ADb: IConnection): Boolean;
+    { Relations. The foreign key is a published Integer/Int64 property holding the
+      parent's key; AForeignKeyProp names it. Defaults: BelongsTo reads
+      '<ParentClass>Id' on Self (TPost.CategoryId for TCategory), HasMany/HasOne use
+      '<OwnClass>Id' on the child (TComment.PostId for a TPost). A missing property
+      raises EModelError. No query runs until you call these. }
+    { The parent row, or nil when the key is 0 or the row is gone. Caller frees. }
+    function BelongsTo(const ADb: IConnection; AParent: TCastaliaModelClass;
+      const AForeignKeyProp: TCString = ''): TCastaliaModel;
+    { A query on the child table already filtered to this model's rows: chain
+      OrderBy/Where, then AllModels(Child, Q), Q.Count, Q.Exists. Needs a saved model. }
+    function HasMany(const ADb: IConnection; AChild: TCastaliaModelClass;
+      const AForeignKeyProp: TCString = ''): IQuery;
+    { The first child row, or nil. Caller frees. }
+    function HasOne(const ADb: IConnection; AChild: TCastaliaModelClass;
+      const AForeignKeyProp: TCString = ''): TCastaliaModel;
     { Binds listed fields from Name=Value lines. Returns False when a value was bad
       (messages in AErrors, may be nil). }
     function Fill(ASource: TStrings; const AAllowed: TCString;
       AErrors: TStrings): Boolean;
   end;
-
-  TCastaliaModelClass = class of TCastaliaModel;
 
   { Owns its models. }
   TModelList = class(TObjectList)
@@ -376,6 +392,58 @@ function TCastaliaModel.Fill(ASource: TStrings; const AAllowed: TCString;
   AErrors: TStrings): Boolean;
 begin
   Result := BindFields(Self, ASource, AAllowed, AErrors);
+end;
+
+function ClassBase(AClass: TClass): string;
+begin
+  Result := AClass.ClassName;
+  if (Length(Result) > 1) and (Result[1] = 'T') and (Result[2] in ['A'..'Z']) then
+    Result := Copy(Result, 2, Length(Result));
+end;
+
+function TCastaliaModel.BelongsTo(const ADb: IConnection; AParent: TCastaliaModelClass;
+  const AForeignKeyProp: TCString): TCastaliaModel;
+var
+  Prop: TCString;
+  P: PPropInfo;
+  Key: Int64;
+begin
+  Prop := AForeignKeyProp;
+  if Prop = '' then Prop := ClassBase(AParent) + 'Id';
+  P := GetPropInfo(Self, Prop);
+  if (P = nil) or not (P^.PropType^^.Kind in [tkInteger, tkInt64]) then
+    raise EModelError.Create(ClassName + ' has no published Integer or Int64 property "' +
+      Prop + '" to relate it to ' + AParent.ClassName);
+  if P^.PropType^^.Kind = tkInt64 then Key := GetInt64Prop(Self, P)
+  else Key := GetOrdProp(Self, P);
+  if Key = 0 then
+    Result := nil
+  else
+    Result := FindModel(ADb, AParent, Key);
+end;
+
+function TCastaliaModel.HasMany(const ADb: IConnection; AChild: TCastaliaModelClass;
+  const AForeignKeyProp: TCString): IQuery;
+var
+  Prop: TCString;
+  P: PPropInfo;
+begin
+  Prop := AForeignKeyProp;
+  if Prop = '' then Prop := ClassBase(ClassType) + 'Id';
+  P := GetPropInfo(AChild.ClassInfo, Prop);
+  if (P = nil) or not (P^.PropType^^.Kind in [tkInteger, tkInt64]) then
+    raise EModelError.Create(AChild.ClassName + ' has no published Integer or Int64 property "' +
+      Prop + '" to relate it to ' + ClassName);
+  if IsNew then
+    raise EModelError.Create('Cannot read the ' + AChild.ClassName + ' of a ' + ClassName +
+      ' that was never saved');
+  Result := ModelQuery(ADb, AChild).Where(AChild.ColumnFor(Prop), KeyValue);
+end;
+
+function TCastaliaModel.HasOne(const ADb: IConnection; AChild: TCastaliaModelClass;
+  const AForeignKeyProp: TCString): TCastaliaModel;
+begin
+  Result := FirstModel(AChild, HasMany(ADb, AChild, AForeignKeyProp));
 end;
 
 { ---- TModelList ---- }
