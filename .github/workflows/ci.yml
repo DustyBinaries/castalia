@@ -1,0 +1,42 @@
+# Castalia CI. Delphi 7 is licensed software that only runs on Windows, so GitHub's hosted
+# runners cannot build this project. The jobs run on a self-hosted runner that has:
+#   - Delphi 7 (dcc32 and Borland make; folder in CASTALIA_D7_BIN if not the default)
+#   - Indy 10, json4delphi/ACBr and Zeos under %COMPONENTES% (runner environment variable)
+#   - DUnit at C:\dev\lib\dunit\src (and FastMM at C:\dev\lib\FastMM for the extended job)
+# Register it with the labels: self-hosted, windows, delphi7. See docs/ci.md.
+
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    - cron: '0 3 * * *'      # nightly, runs the extended checks
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # A self-hosted runner executes the code it checks out: never run pull requests from forks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, windows, delphi7]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci.ps1
+
+  extended:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, windows, delphi7]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, test, adapters, leaks
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci.ps1 -Extended

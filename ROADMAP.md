@@ -18,7 +18,7 @@
 
 - [ ] **4. Concurrency model.** Indy is thread-per-connection. That means no global mutable state, a request-scoped container, and thread-safe singletons. Recommend running behind nginx or Caddy for TLS and static files.
 
-- [ ] **5. Test infrastructure.** DUnit (works on D7) is in place (`make test`). Still open: CI that builds and runs it with the Delphi 7 `dcc32`.
+- [x] **5. Test infrastructure.** DUnit (works on D7) is in place (`make test`). CI: `scripts/ci.ps1` does a clean Delphi 7 build and runs the suite, and `.github/workflows/ci.yml` runs it on a self-hosted Windows runner (the script is verified; the runner still has to be registered, see `docs/ci.md`).
 
 ---
 

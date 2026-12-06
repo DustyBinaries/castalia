@@ -9,6 +9,8 @@ The version number lives in `src/CastaliaVersion.pas`.
 
 ### Added
 
+- CI: `scripts/ci.ps1` (clean build with Delphi 7, DUnit suite, optional extended checks) and a
+  GitHub Actions workflow for a self-hosted runner; `docs/ci.md`.
 - `docs/deployment.md`: running as a Windows Service behind nginx or Caddy, settings to review,
   checklist. States that Linux is not supported.
 
@@ -45,7 +47,8 @@ The API is not stable yet (see "Versioning").
 
 ### Known gaps
 
-- No on-disk template cache, custom directives from muses, runtime (DLL) muses, or CI.
+- No on-disk template cache, custom directives from muses, or runtime (DLL) muses. CI needs a
+  self-hosted runner (Delphi 7 cannot run on GitHub's hosted ones).
 - TLS 1.3 and SNI need a reverse proxy.
 - Linux is not supported (see `docs/deployment.md`).
 

@@ -10,6 +10,7 @@ actually built.
 | [Router and middleware](router.md) | `CastaliaRouter` | verbs, `:param` paths, groups, the middleware pipeline (`Proceed` procedures and `IMiddleware` with `Next`), freezing the route table |
 | [Hosting as a Windows Service](service.md) | `CastaliaService` | one exe as console program or Windows Service: `-install`, `-uninstall`, `-console` |
 | [Deployment](deployment.md) | *(guide)* | Windows Service plus a reverse proxy, what to configure, nginx and Caddy examples, checklist; Linux is not supported |
+| [Continuous integration](ci.md) | `scripts\ci.ps1` | clean Delphi 7 build and test run, the GitHub workflow, registering a self-hosted runner |
 | [Cookies and sessions](sessions.md) | `CastaliaCookies`, `CastaliaSession`, `CastaliaCrypto` | signed cookies, memory/file session stores, flash messages, session middleware |
 | [Authentication and CSRF](auth.md) | `CastaliaPassword`, `CastaliaCsrf`, `CastaliaAuth` | PBKDF2 password hashes, login/logout, protected paths, login throttle, CSRF tokens |
 | [Glass Bead templates](glassbead.md) | `CastaliaGlassBead` | `{{ }}` output, `@if`/`@foreach`, layouts (`@extends`/`@section`/`@yield`), `@include`, view engine, filters, auto-escaping, errors with line numbers |
