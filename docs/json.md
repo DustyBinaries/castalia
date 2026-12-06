@@ -122,9 +122,6 @@ Keep this behaviour when extending the unit. See [Strings](strings.md) for the
 - Only flat objects (and arrays of them) are parsed. Nested payloads need a new function built on
   json4delphi's `TJsonObject`/`TJsonArray`; `Jsons` types should stay inside this
   unit.
-- On modern Delphi (`CASTALIA_MODERN`) the input is passed to json4delphi
-  unchanged and `\uXXXX` decoding is left to it. That branch has not been compiled
-  or tested yet.
 - There is no serializer for objects or arrays; responses are assembled from
   `JsonStr` and `Format`.
 

@@ -59,13 +59,12 @@ function CmdMigrateStatus(AArgs, AOut: TStrings): Integer;
   relative to the new folder. Existing files are never overwritten without --force. }
 function CmdNew(AArgs, AOut: TStrings): Integer;
 
-{ build [--delphi=<version>] [--dcc=<path to dcc32.exe>]
+{ build [--dcc=<path to dcc32.exe>]
   Compiles the project in the current directory (magister.ini names it) into .\build.
-  The compiler is --dcc, else the Delphi version of --delphi or magister.ini (looked up
-  in the registry), else Delphi 7, else dcc32 from PATH. }
+  The compiler is --dcc, else Delphi 7 (found in the registry), else dcc32 from PATH. }
 function CmdBuild(AArgs, AOut: TStrings): Integer;
 
-{ serve [--port=N] [--no-build] [--delphi=..] [--dcc=..]
+{ serve [--port=N] [--no-build] [--dcc=..]
   Builds (unless --no-build), then runs the program in the current directory and waits
   until it exits. Unlike the other commands it writes to the console while it runs.
   --port sets CASTALIA_APP_PORT for the program. }
@@ -101,7 +100,7 @@ begin
   AOut.Add('');
   AOut.Add('Commands:');
   AOut.Add('  new <App> [--dir=<folder>] [--castalia=<src>] [--force]   scaffold a project');
-  AOut.Add('  build [--delphi=<version>] [--dcc=<dcc32.exe>]            compile the project here');
+  AOut.Add('  build [--dcc=<dcc32.exe>]                                 compile the project here (Delphi 7)');
   AOut.Add('  serve [--port=N] [--no-build]                             build and run it');
   AOut.Add('  route:list [app.exe]            list the routes an app registers');
   AOut.Add('  make:controller <Name> [options]  generate a controller unit');
@@ -542,7 +541,6 @@ type
   TProjectInfo = record
     App: string;
     CastaliaDir: string;
-    DelphiLabel: string;
     ExtraUnits: string;
     ExtraInclude: string;
   end;
@@ -564,7 +562,6 @@ begin
   try
     AInfo.App := Trim(Ini.ReadString('project', 'app', ''));
     AInfo.CastaliaDir := Trim(Ini.ReadString('project', 'castalia', ''));
-    AInfo.DelphiLabel := Trim(Ini.ReadString('project', 'delphi', ''));
     AInfo.ExtraUnits := Trim(Ini.ReadString('paths', 'units', ''));
     AInfo.ExtraInclude := Trim(Ini.ReadString('paths', 'include', ''));
   finally
@@ -583,45 +580,28 @@ begin
   Result := True;
 end;
 
-{ The --delphi / --dcc options shared by build and serve. }
-function TakeBuildOption(const AFlag, AValue: string; var ADelphi, ADcc: string): Boolean;
+{ The --dcc option shared by build and serve. }
+function TakeBuildOption(const AFlag, AValue: string; var ADcc: string): Boolean;
 begin
-  Result := True;
-  if (AFlag = '--delphi') and (AValue <> '') then ADelphi := AValue
-  else if (AFlag = '--dcc') and (AValue <> '') then ADcc := ExpandFileName(AValue)
-  else Result := False;
+  Result := (AFlag = '--dcc') and (AValue <> '');
+  if Result then ADcc := ExpandFileName(AValue);
 end;
 
 { Compiles the project in the current directory. ALog gets the compiler's output. }
-function BuildProject(const ACmd, ADelphi, ADcc: string; AOut, ALog: TStrings;
+function BuildProject(const ACmd, ADcc: string; AOut, ALog: TStrings;
   var Info: TProjectInfo): Integer;
 var
   S: TBuildSettings;
-  Lbl, Dcc, Dpr: string;
+  Dcc, Dpr: string;
   Code: Cardinal;
 begin
   Result := 1;
   if not ReadProject(ACmd, AOut, Info) then Exit;
-  Lbl := ADelphi;
-  if Lbl = '' then Lbl := Info.DelphiLabel;
   Dcc := ADcc;
   if Dcc = '' then
   begin
-    if Lbl <> '' then
-    begin
-      Dcc := FindDelphiCompiler(Lbl);
-      if Dcc = '' then
-      begin
-        AOut.Add(ACmd + ': no Delphi "' + Lbl + '" found (unknown version, or not installed); ' +
-          'pass --dcc=<path to dcc32.exe> to name a compiler.');
-        Exit;
-      end;
-    end
-    else
-    begin
-      Dcc := FindDelphiCompiler('7');
-      if Dcc <> '' then Lbl := '7' else Dcc := 'dcc32';
-    end;
+    Dcc := FindDelphi7Compiler;
+    if Dcc = '' then Dcc := 'dcc32';
   end;
 
   Dpr := Info.App + '.dpr';
@@ -640,14 +620,13 @@ begin
     Exit;
   end;
   if Info.ExtraUnits <> '' then S.UnitPaths := S.UnitPaths + ';' + Info.ExtraUnits;
-  if DefaultUnitPaths(Lbl) <> '' then S.UnitPaths := S.UnitPaths + ';' + DefaultUnitPaths(Lbl);
+  if DefaultUnitPaths <> '' then S.UnitPaths := S.UnitPaths + ';' + DefaultUnitPaths;
   S.IncludePaths := DefaultIncludePaths;
   if Info.ExtraInclude <> '' then
   begin
     if S.IncludePaths <> '' then S.IncludePaths := S.IncludePaths + ';';
     S.IncludePaths := S.IncludePaths + Info.ExtraInclude;
   end;
-  S.UnitScopes := (Lbl <> '') and DelphiNeedsUnitScopes(Lbl);
 
   ForceDirectories(ExpandFileName(S.OutputDir));
   try
@@ -656,7 +635,7 @@ begin
     on E: EMagisterError do
     begin
       AOut.Add(ACmd + ': ' + E.Message);
-      if Dcc = 'dcc32' then AOut.Add('No Delphi 7 was found and dcc32 is not on PATH; use --dcc=.');
+      if Dcc = 'dcc32' then AOut.Add('Delphi 7 was not found and dcc32 is not on PATH; use --dcc=.');
       Exit;
     end;
   end;
@@ -669,22 +648,21 @@ end;
 function CmdBuild(AArgs, AOut: TStrings): Integer;
 var
   I: Integer;
-  Flag, Value, Delphi, Dcc: string;
+  Flag, Value, Dcc: string;
   Log: TStringList;
   Info: TProjectInfo;
 begin
   Result := 2;
-  Delphi := '';
   Dcc := '';
   for I := 0 to AArgs.Count - 1 do
-    if not (SplitFlag(AArgs[I], Flag, Value) and TakeBuildOption(Flag, Value, Delphi, Dcc)) then
+    if not (SplitFlag(AArgs[I], Flag, Value) and TakeBuildOption(Flag, Value, Dcc)) then
     begin
       AOut.Add('build: unknown or unexpected argument "' + AArgs[I] + '"');
       Exit;
     end;
   Log := TStringList.Create;
   try
-    Result := BuildProject('build', Delphi, Dcc, AOut, Log, Info);
+    Result := BuildProject('build', Dcc, AOut, Log, Info);
     AOut.AddStrings(Log);
     if Result = 0 then
     begin
@@ -722,7 +700,7 @@ end;
 function CmdServe(AArgs, AOut: TStrings): Integer;
 var
   I: Integer;
-  Flag, Value, Delphi, Dcc, Port, Exe, IniPort: string;
+  Flag, Value, Dcc, Port, Exe, IniPort: string;
   NoBuild: Boolean;
   Log: TStringList;
   Info: TProjectInfo;
@@ -730,7 +708,6 @@ var
   Code: Cardinal;
 begin
   Result := 2;
-  Delphi := '';
   Dcc := '';
   Port := '';
   NoBuild := False;
@@ -750,7 +727,7 @@ begin
       end;
       Port := IntToStr(StrToInt(Value));
     end
-    else if not TakeBuildOption(Flag, Value, Delphi, Dcc) then
+    else if not TakeBuildOption(Flag, Value, Dcc) then
     begin
       AOut.Add('serve: unknown or incomplete option "' + AArgs[I] + '"');
       Exit;
@@ -763,7 +740,7 @@ begin
     begin
       if not ReadProject('serve', AOut, Info) then Exit;
     end
-    else if BuildProject('serve', Delphi, Dcc, AOut, Log, Info) <> 0 then
+    else if BuildProject('serve', Dcc, AOut, Log, Info) <> 0 then
     begin
       AOut.AddStrings(Log);
       Exit;

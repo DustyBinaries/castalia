@@ -214,10 +214,6 @@ begin
 
     tkString, tkLString:
       SetStrProp(ATarget, P, AValue);
-{$IFDEF CASTALIA_MODERN}
-    tkUString:
-      SetStrProp(ATarget, P, AValue);
-{$ENDIF}
 
     tkWString:
       SetWideStrProp(ATarget, P, UTF8Decode(AValue));
@@ -235,8 +231,7 @@ begin
   P := FindProp(ATarget, APropName);
   Result := (P <> nil) and (P^.SetProc <> nil) and
     (P^.PropType^^.Kind in [tkInteger, tkInt64, tkEnumeration, tkFloat,
-                            tkString, tkLString, tkWString
-{$IFDEF CASTALIA_MODERN}, tkUString{$ENDIF}]);
+                            tkString, tkLString, tkWString]);
 end;
 
 function BindFields(ATarget: TObject; ASource: TStrings; const AAllowed: TCString;

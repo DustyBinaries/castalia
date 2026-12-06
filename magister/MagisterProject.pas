@@ -1,8 +1,8 @@
 unit MagisterProject;
 
 { Project support for Magister: `new` (scaffold), `build` (compile with dcc32) and
-  `serve` (build and run). Pure text and tables, plus the registry lookup that finds
-  Delphi installs. Line breaks are CRLF. }
+  `serve` (build and run). Pure text, plus the registry lookup that finds Delphi 7.
+  Line breaks are CRLF. }
 
 interface
 
@@ -26,15 +26,9 @@ function ProjectConfigSource(const AApp: string): string;
 function ProjectFileSource(const AApp, ACastaliaDir: string): string;
 function GitIgnoreSource: string;
 
-{ Registry keys (under HKEY_CURRENT_USER and HKEY_LOCAL_MACHINE) that hold RootDir for
-  a Delphi version label: '7', '2005', '2006', '2007', '2009', '2010', 'xe', 'xe2' ..
-  'xe8', '10' (Seattle), '10.1', '10.2', '10.3', '10.4', '11', '12'; a leading 'd' is
-  ignored ('d7'). Returns False for an unknown label. }
-function DelphiRegistryKeys(const ALabel: string; AKeys: TStrings): Boolean;
-{ True when the label's compiler needs unit scope names (-NS), i.e. XE2 and later. }
-function DelphiNeedsUnitScopes(const ALabel: string): Boolean;
-{ Full path of dcc32.exe for an installed version, or '' when not installed. }
-function FindDelphiCompiler(const ALabel: string): string;
+{ Full path of Delphi 7's dcc32.exe (from the registry, HKCU then HKLM), or '' when
+  Delphi 7 is not installed. }
+function FindDelphi7Compiler: string;
 
 type
   TBuildSettings = record
@@ -43,17 +37,15 @@ type
     OutputDir: string;       { 'build' }
     UnitPaths: string;       { semicolon list }
     IncludePaths: string;    { semicolon list }
-    UnitScopes: Boolean;
   end;
 
 { The dcc32 command line for ASettings. Paths are quoted; empty lists are left out. }
 function BuildCommandLine(const ASettings: TBuildSettings): string;
 
 { Search paths for a build, read from the environment like the example Makefiles:
-  %COMPONENTES%\Indy10 for Delphi 7 (or CASTALIA_INDY, a semicolon list that replaces
-  it for any version), json4delphi and the ACBr include folder. Entries that do not
-  exist are skipped. }
-function DefaultUnitPaths(const ALabel: string): string;
+  %COMPONENTES%\Indy10 (or CASTALIA_INDY, a semicolon list that replaces it),
+  json4delphi and the ACBr include folder. Entries that do not exist are skipped. }
+function DefaultUnitPaths: string;
 function DefaultIncludePaths: string;
 
 implementation
@@ -176,14 +168,11 @@ end;
 function ProjectFileSource(const AApp, ACastaliaDir: string): string;
 begin
   Result :=
-    '; Read by `magister build` and `magister serve`.' + CRLF +
+    '; Read by `magister build` and `magister serve`. Castalia builds with Delphi 7.' + CRLF +
     '[project]' + CRLF +
     'app=' + AApp + CRLF +
     '; the Castalia src folder' + CRLF +
     'castalia=' + ACastaliaDir + CRLF +
-    '; Delphi version to build with (7, 2007, 2010, xe2, 10.4, ...); empty = Delphi 7,' + CRLF +
-    '; else dcc32 from PATH' + CRLF +
-    'delphi=' + CRLF +
     CRLF +
     '[paths]' + CRLF +
     '; extra unit and include folders, separated by semicolons' + CRLF +
@@ -194,76 +183,6 @@ end;
 function GitIgnoreSource: string;
 begin
   Result := '*.dcu' + CRLF + '*.exe' + CRLF + '/build/' + CRLF + '/sessions/' + CRLF;
-end;
-
-type
-  TVersionKey = record
-    Name: string;
-    Vendor: string;         { 'Borland', 'CodeGear', 'Embarcadero' }
-    Kind: string;           { 'Delphi' or 'BDS' }
-    Version: string;        { '7.0', '21.0' }
-    Scopes: Boolean;
-  end;
-
-const
-  Versions: array[0..20] of TVersionKey = (
-    (Name: '7';    Vendor: 'Borland';     Kind: 'Delphi'; Version: '7.0';  Scopes: False),
-    (Name: '2005'; Vendor: 'Borland';     Kind: 'BDS';    Version: '3.0';  Scopes: False),
-    (Name: '2006'; Vendor: 'Borland';     Kind: 'BDS';    Version: '4.0';  Scopes: False),
-    (Name: '2007'; Vendor: 'CodeGear';    Kind: 'BDS';    Version: '5.0';  Scopes: False),
-    (Name: '2009'; Vendor: 'CodeGear';    Kind: 'BDS';    Version: '6.0';  Scopes: False),
-    (Name: '2010'; Vendor: 'CodeGear';    Kind: 'BDS';    Version: '7.0';  Scopes: False),
-    (Name: 'xe';   Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '8.0';  Scopes: False),
-    (Name: 'xe2';  Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '9.0';  Scopes: True),
-    (Name: 'xe3';  Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '10.0'; Scopes: True),
-    (Name: 'xe4';  Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '11.0'; Scopes: True),
-    (Name: 'xe5';  Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '12.0'; Scopes: True),
-    (Name: 'xe6';  Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '14.0'; Scopes: True),
-    (Name: 'xe7';  Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '15.0'; Scopes: True),
-    (Name: 'xe8';  Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '16.0'; Scopes: True),
-    (Name: '10';   Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '17.0'; Scopes: True),
-    (Name: '10.1'; Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '18.0'; Scopes: True),
-    (Name: '10.2'; Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '19.0'; Scopes: True),
-    (Name: '10.3'; Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '20.0'; Scopes: True),
-    (Name: '10.4'; Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '21.0'; Scopes: True),
-    (Name: '11';   Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '22.0'; Scopes: True),
-    (Name: '12';   Vendor: 'Embarcadero'; Kind: 'BDS';    Version: '23.0'; Scopes: True));
-
-function LookupVersion(const ALabel: string): Integer;
-var
-  L: string;
-  I: Integer;
-begin
-  L := LowerCase(Trim(ALabel));
-  if (Length(L) > 1) and (L[1] = 'd') and (L[2] in ['0'..'9']) then L := Copy(L, 2, MaxInt);
-  Result := -1;
-  for I := Low(Versions) to High(Versions) do
-    if (Versions[I].Vendor <> '') and (Versions[I].Name = L) then
-    begin
-      Result := I;
-      Exit;
-    end;
-end;
-
-function DelphiRegistryKeys(const ALabel: string; AKeys: TStrings): Boolean;
-var
-  I: Integer;
-  Base: string;
-begin
-  I := LookupVersion(ALabel);
-  Result := I >= 0;
-  if not Result then Exit;
-  Base := 'Software\' + Versions[I].Vendor + '\' + Versions[I].Kind + '\' + Versions[I].Version;
-  AKeys.Add(Base);
-  AKeys.Add('Software\Wow6432Node\' + Copy(Base, Length('Software\') + 1, MaxInt));
-end;
-
-function DelphiNeedsUnitScopes(const ALabel: string): Boolean;
-var
-  I: Integer;
-begin
-  I := LookupVersion(ALabel);
-  Result := (I >= 0) and Versions[I].Scopes;
 end;
 
 function RootDirIn(ARoot: HKEY; const AKey: string): string;
@@ -285,34 +204,30 @@ begin
   end;
 end;
 
-function FindDelphiCompiler(const ALabel: string): string;
+function FindDelphi7Compiler: string;
+const
+  Keys: array[0..1] of string = ('Software\Borland\Delphi\7.0',
+    'Software\Wow6432Node\Borland\Delphi\7.0');
 var
-  Keys: TStringList;
   I, J: Integer;
   Root: string;
   Roots: array[0..1] of HKEY;
 begin
   Result := '';
-  Keys := TStringList.Create;
-  try
-    if not DelphiRegistryKeys(ALabel, Keys) then Exit;
-    Roots[0] := HKEY_CURRENT_USER;
-    Roots[1] := HKEY_LOCAL_MACHINE;
-    for J := 0 to 1 do
-      for I := 0 to Keys.Count - 1 do
+  Roots[0] := HKEY_CURRENT_USER;
+  Roots[1] := HKEY_LOCAL_MACHINE;
+  for J := 0 to 1 do
+    for I := 0 to 1 do
+    begin
+      Root := RootDirIn(Roots[J], Keys[I]);
+      if Root = '' then Continue;
+      Root := IncludeTrailingPathDelimiter(Root) + 'Bin\dcc32.exe';
+      if FileExists(Root) then
       begin
-        Root := RootDirIn(Roots[J], Keys[I]);
-        if Root = '' then Continue;
-        Root := IncludeTrailingPathDelimiter(Root) + 'Bin\dcc32.exe';
-        if FileExists(Root) then
-        begin
-          Result := Root;
-          Exit;
-        end;
+        Result := Root;
+        Exit;
       end;
-  finally
-    Keys.Free;
-  end;
+    end;
 end;
 
 function Quoted(const S: string): string;
@@ -326,7 +241,6 @@ begin
     ' -E' + Quoted(ASettings.OutputDir);
   if ASettings.UnitPaths <> '' then Result := Result + ' -U' + Quoted(ASettings.UnitPaths);
   if ASettings.IncludePaths <> '' then Result := Result + ' -I' + Quoted(ASettings.IncludePaths);
-  if ASettings.UnitScopes then Result := Result + ' -NSSystem;System.Win;Winapi';
   Result := Result + ' ' + Quoted(ASettings.ProjectFile);
 end;
 
@@ -339,7 +253,7 @@ begin
   end;
 end;
 
-function DefaultUnitPaths(const ALabel: string): string;
+function DefaultUnitPaths: string;
 var
   Comp, Indy, Json: string;
 begin
@@ -348,7 +262,7 @@ begin
   Indy := GetEnvironmentVariable('CASTALIA_INDY');
   if Indy <> '' then
     Result := Indy
-  else if (Comp <> '') and (LookupVersion(ALabel) = 0) then
+  else if Comp <> '' then
   begin
     Comp := IncludeTrailingPathDelimiter(Comp);
     AddIfExists(Result, Comp + 'Indy10\D7');

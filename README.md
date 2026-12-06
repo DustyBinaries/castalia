@@ -1,6 +1,6 @@
 # Castalia
 
-A Laravel-inspired web framework for **Delphi 7 and up**. Routing, middleware, controllers,
+A Laravel-inspired web framework for **Delphi 7**. Routing, middleware, controllers,
 validation, sessions, authentication, templates, a database layer with migrations and models,
 and a command line tool: all in the Delphi 7 language subset (no generics, no anonymous
 methods), served by Indy 10.
@@ -11,8 +11,8 @@ App.Router.Get('/hello/:name(alpha)', Pages.Greet);
 App.Start;
 ```
 
-> **Status.** Early. Verified on **Delphi 7 on Windows** only. The code paths for Delphi 2009+
-> (`CASTALIA_MODERN`) are written but do not compile yet. Phases 0 to 6 of the
+> **Status.** Early. Castalia targets **Delphi 7 on Windows only**: newer Delphi versions are
+> not supported and `Castalia.inc` stops the build with a message. Phases 0 to 6 of the
 > [roadmap](ROADMAP.md) are built (HTTP kernel, router, sessions, auth, validation, Glass Bead
 > templates, Magister, the data layer); plugins ("Muses"), caching, mail and queues are not.
 
@@ -306,7 +306,7 @@ if RunMigrationCommand(Migrator) then Exit;               // lets `magister migr
 
 ```
 magister new Shop                     scaffold a project
-magister build [--delphi=7]           compile it (finds Delphi through the registry)
+magister build                        compile it (finds Delphi 7 through the registry)
 magister serve [--port=9000]          build and run
 magister route:list                   print the routes
 magister make:controller Order -r     make:middleware, make:model, make:migration, make:seeder

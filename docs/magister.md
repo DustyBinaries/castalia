@@ -4,8 +4,8 @@
 framework units) and builds with `make` in that folder (`build\Magister.exe`).
 
     magister new <App> [--dir=<folder>] [--castalia=<src folder>] [--force]
-    magister build [--delphi=<version>] [--dcc=<dcc32.exe>]
-    magister serve [--port=N] [--no-build] [--delphi=<version>] [--dcc=<dcc32.exe>]
+    magister build [--dcc=<dcc32.exe>]
+    magister serve [--port=N] [--no-build] [--dcc=<dcc32.exe>]
     magister route:list [app.exe]
     magister make:controller <Name> [--resource|-r] [--dir=<folder>] [--force]
     magister make:middleware <Name> [--dir=<folder>] [--force]
@@ -35,8 +35,8 @@ Planned (ROADMAP phase 4): `glassbead:compile`, `make:muse`. Only the commands a
   at once. Units are listed without `in` clauses: the compiler finds them on the search path.
 - `<app>.ini`: `[app] port=8080`, `debug=false` (environment variables override, e.g.
   `CASTALIA_APP_PORT`).
-- `magister.ini`: `[project] app=`, `castalia=` (the Castalia `src` folder), `delphi=` (a version
-  label), and `[paths] units=`/`include=` for extra search folders.
+- `magister.ini`: `[project] app=`, `castalia=` (the Castalia `src` folder), and
+  `[paths] units=`/`include=` for extra search folders.
 - `.gitignore`.
 
 The name must be a plain identifier (it is the program name) and may not equal a unit the
@@ -45,24 +45,18 @@ starter uses (`SysUtils`, `CastaliaApp`, ...). The `src` folder is `--castalia`,
 when that is at most three levels up, absolute otherwise. Nothing is overwritten without `--force`
 (the check happens before anything is written).
 
-`build` runs in the project folder (it needs `magister.ini`) and compiles `<App>.dpr` into `.uild`
+`build` runs in the project folder (it needs `magister.ini`) and compiles `<App>.dpr` into `.\build`
 with `dcc32 -Q -N -E -U -I`. Search paths mirror the example Makefiles: the `src` folder,
-`[paths]`, json4delphi and the ACBr include folder under `%COMPONENTES%`, and for Delphi 7 Indy 10
-under `%COMPONENTES%\Indy10` (set `CASTALIA_INDY` to a semicolon list to replace it, which is how
-other versions point at their own Indy). The compiler is, in order: `--dcc`; the version in
-`--delphi` or `magister.ini`; Delphi 7; `dcc32` from PATH. Versions are looked up in the registry
-(HKCU, then HKLM, both views): `7`, `2005`, `2006`, `2007`, `2009`, `2010`, `xe`, `xe2`..`xe8`, `10`
-(Seattle), `10.1`..`10.4`, `11`, `12`. XE2 and later get `-NSSystem;System.Win;Winapi`.
+`[paths]`, json4delphi and the ACBr include folder under `%COMPONENTES%`, and Indy 10 under
+`%COMPONENTES%\Indy10` (set `CASTALIA_INDY` to a semicolon list to point at another Indy checkout). The compiler is, in order: `--dcc`; Delphi 7 from the registry (HKCU, then
+HKLM, both views); `dcc32` from PATH. Castalia supports Delphi 7 only, so a different compiler
+stops in `Castalia.inc` with "Castalia supports Delphi 7 only".
 Exit code 1 when the compile fails (the compiler's output is shown).
 
 `serve` builds (unless `--no-build`), sets `CASTALIA_APP_PORT` when `--port` is given, runs
 `build\<App>.exe` in the project folder sharing the console and waits. The starter stops on Enter;
 Ctrl+C stops both. It prints directly rather than through the command's output list, because it
 runs until the app exits. Stop a running app before the next build: Windows locks the exe.
-
-Only Delphi 7 has been exercised end to end. The registry lookup works for any listed version
-(checked against Delphi 10.4 here), but the framework's modern-compiler branch does not compile yet
-(`CastaliaCrypto` stops it), so builds with newer versions fail until that is done.
 
 ## route:list
 

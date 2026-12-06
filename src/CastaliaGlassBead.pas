@@ -236,13 +236,9 @@ function Utf8Length(const S: TCString): Integer;
 var
   I: Integer;
 begin
-{$IFDEF CASTALIA_MODERN}
-  Result := Length(S);
-{$ELSE}
   Result := 0;
   for I := 1 to Length(S) do
     if (Ord(S[I]) and $C0) <> $80 then Inc(Result);
-{$ENDIF}
 end;
 
 function AsciiUpper(const S: TCString): TCString;
@@ -610,7 +606,7 @@ begin
               else
                 Result := Scalar(GetEnumProp(AValue.AsObject, PI));
             tkInteger, tkChar, tkWChar, tkFloat, tkInt64, tkString, tkLString,
-            tkWString, tkVariant{$IFDEF CASTALIA_MODERN}, tkUString{$ENDIF}:
+            tkWString, tkVariant:
               Result := Scalar(GetPropValue(AValue.AsObject, AName, False));
           end;
       end;

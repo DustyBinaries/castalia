@@ -212,5 +212,4 @@ errors, hooks, services, `Bind` and `Resource`.
 
 Constraints on route parameters (`:id` numeric at the route level), named routes, route
 caching, and automatic binding of action *arguments* (impossible on Delphi 7 without
-parameter RTTI; modern Delphi could add it behind `CASTALIA_MODERN`). The modern-Delphi
-branches of the binder (`UnicodeString` properties) have not been compiled.
+parameter RTTI).

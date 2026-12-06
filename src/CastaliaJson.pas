@@ -32,7 +32,6 @@ function JsonParseFlatArray(const AJson: TCString; Items: TObjectList): Boolean;
 
 implementation
 
-{$IFNDEF CASTALIA_MODERN}
 function CodePointToUtf8(CP: Cardinal): TCString;
 begin
   if CP < $80 then
@@ -113,7 +112,6 @@ begin
     end;
   end;
 end;
-{$ENDIF}
 
 function JsonStr(const AText: TCString): TCString;
   function U16(AUnit: Cardinal): TCString;
@@ -211,11 +209,7 @@ end;
 
 function PrepareInput(const AJson: TCString): TCString;
 begin
-{$IFDEF CASTALIA_MODERN}
-  Result := AJson;   { UTF-16 build: Jsons decodes \uXXXX natively (unverified) }
-{$ELSE}
   Result := NormalizeUnicodeEscapes(AJson);
-{$ENDIF}
 end;
 
 function JsonParseFlat(const AJson: TCString; Dest: TStrings): Boolean;

@@ -104,7 +104,7 @@ type
     procedure AppNames;
     procedure StarterSource;
     procedure ProjectFileHoldsTheSettings;
-    procedure DelphiVersionKeys;
+    procedure FindsDelphi7;
     procedure BuildCommandLineShape;
     procedure NewWritesTheProject;
     procedure NewNeverOverwritesWithoutForce;
@@ -1010,37 +1010,13 @@ begin
   Check(Pos('[paths]', S) > 0, 'paths');
 end;
 
-procedure TTestMagisterProject.DelphiVersionKeys;
+procedure TTestMagisterProject.FindsDelphi7;
 var
-  K: TStringList;
+  Dcc: string;
 begin
-  K := TStringList.Create;
-  try
-    Check(DelphiRegistryKeys('7', K), '7');
-    CheckEquals('Software\Borland\Delphi\7.0', K[0]);
-    CheckEquals('Software\Wow6432Node\Borland\Delphi\7.0', K[1]);
-    K.Clear;
-    Check(DelphiRegistryKeys('D7', K), 'd7');
-    CheckEquals('Software\Borland\Delphi\7.0', K[0]);
-    K.Clear;
-    Check(DelphiRegistryKeys('2007', K), '2007');
-    CheckEquals('Software\CodeGear\BDS\5.0', K[0]);
-    K.Clear;
-    Check(DelphiRegistryKeys('10.4', K), '10.4');
-    CheckEquals('Software\Embarcadero\BDS\21.0', K[0]);
-    K.Clear;
-    Check(not DelphiRegistryKeys('8', K), 'unknown');
-    Check(not DelphiRegistryKeys('', K), 'empty');
-    CheckEquals(0, K.Count);
-  finally
-    K.Free;
-  end;
-  Check(not DelphiNeedsUnitScopes('7'), '7 has no scopes');
-  Check(not DelphiNeedsUnitScopes('xe'), 'xe has no scopes');
-  Check(DelphiNeedsUnitScopes('xe2'), 'xe2 needs scopes');
-  Check(DelphiNeedsUnitScopes('12'), '12 needs scopes');
-  Check(not DelphiNeedsUnitScopes('nope'), 'unknown');
-  CheckEquals('', FindDelphiCompiler('nope'));
+  Dcc := FindDelphi7Compiler;
+  if Dcc <> '' then
+    Check(FileExists(Dcc), 'the path it returns exists: ' + Dcc);     { '' = not installed }
 end;
 
 procedure TTestMagisterProject.BuildCommandLineShape;
@@ -1052,13 +1028,11 @@ begin
   S.OutputDir := 'build';
   S.UnitPaths := 'C:\c\src;C:\indy';
   S.IncludePaths := '';
-  S.UnitScopes := False;
   CheckEquals('"C:\D7\Bin\dcc32.exe" -Q -N"build" -E"build" -U"C:\c\src;C:\indy" "Shop.dpr"',
     BuildCommandLine(S));
   S.IncludePaths := 'C:\inc';
-  S.UnitScopes := True;
   CheckEquals('"C:\D7\Bin\dcc32.exe" -Q -N"build" -E"build" -U"C:\c\src;C:\indy" ' +
-    '-I"C:\inc" -NSSystem;System.Win;Winapi "Shop.dpr"', BuildCommandLine(S));
+    '-I"C:\inc" "Shop.dpr"', BuildCommandLine(S));
   S.UnitPaths := '';
   Check(Pos(' -U', BuildCommandLine(S)) = 0, 'no -U without paths');
 end;
@@ -1131,7 +1105,8 @@ procedure TTestMagisterProject.BuildAndServeBadOptions;
 begin
   CheckEquals(2, Run('build --nope'), 'build option');
   CheckEquals(2, Run('build extra'), 'build argument');
-  CheckEquals(2, Run('build --delphi'), 'build option without value');
+  CheckEquals(2, Run('build --dcc'), 'build option without value');
+  CheckEquals(2, Run('build --delphi=7'), 'removed option');
   CheckEquals(2, Run('serve --port=0'), 'port 0');
   CheckEquals(2, Run('serve --port=70000'), 'port too big');
   CheckEquals(2, Run('serve --port=abc'), 'port text');
@@ -1145,18 +1120,16 @@ begin
   SetCurrentDir(FDir + '\Shop');
   CheckEquals(1, Run('serve --no-build'));
   Check(Pos('does not exist', FOut.Text) > 0, FOut.Text);
-  CheckEquals(1, Run('build --delphi=99'));
-  Check(Pos('no Delphi "99"', FOut.Text) > 0, FOut.Text);
   CheckEquals(1, Run('build --dcc=' + FDir + '\none\dcc32.exe'));
   Check(Pos('cannot start', FOut.Text) > 0, FOut.Text);
 end;
 
 procedure TTestMagisterProject.ScaffoldedProjectBuilds;
 begin
-  if FindDelphiCompiler('7') = '' then Exit;      { needs Delphi 7, Indy and json4delphi }
+  if FindDelphi7Compiler = '' then Exit;      { needs Delphi 7, Indy and json4delphi }
   CheckEquals(0, Run('new Shop --dir=' + FDir + ' --castalia=' + Src));
   SetCurrentDir(FDir + '\Shop');
-  CheckEquals(0, Run('build --delphi=7'), FOut.Text);
+  CheckEquals(0, Run('build'), FOut.Text);
   Check(FileExists(FDir + '\Shop\build\Shop.exe'), 'exe: ' + FOut.Text);
   Check(Pos('Built build\Shop.exe', FOut.Text) > 0, FOut.Text);
 end;

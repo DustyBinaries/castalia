@@ -136,19 +136,13 @@ implementation
 { ---- helpers ---- }
 
 function CharLength(const S: TCString): Integer;
-{$IFNDEF CASTALIA_MODERN}
 var
   I: Integer;
-{$ENDIF}
 begin
-{$IFDEF CASTALIA_MODERN}
-  Result := Length(S);
-{$ELSE}
   Result := 0;
   for I := 1 to Length(S) do
     if (Ord(S[I]) and $C0) <> $80 then      { not a continuation byte }
       Inc(Result);
-{$ENDIF}
 end;
 
 function IsDigitChar(C: Char): Boolean;

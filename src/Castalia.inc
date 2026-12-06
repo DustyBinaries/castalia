@@ -1,10 +1,5 @@
-{ Castalia compatibility include - Delphi 7 and up }
-{$H+}                      // string = AnsiString on D7, UnicodeString on 2009+
-{$IFDEF VER150}
-  {$DEFINE CASTALIA_D7}
+{ Castalia compiler include - Delphi 7 only }
+{$IFNDEF VER150}
+  {$MESSAGE ERROR 'Castalia supports Delphi 7 only'}
 {$ENDIF}
-{$IFDEF CONDITIONALEXPRESSIONS}
-  {$IF CompilerVersion >= 20.0}
-    {$DEFINE CASTALIA_MODERN}  // Delphi 2009+: opt-in layer may use closures/generics
-  {$IFEND}
-{$ENDIF}
+{$H+}                      // string = AnsiString (holding UTF-8, see CastaliaStrings)

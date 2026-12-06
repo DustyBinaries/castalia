@@ -30,11 +30,7 @@ end;
 procedure TTestCastaliaStrings.Utf8RoundTrip;
 begin
   CheckEquals(CafeUtf8, CStrToUtf8(CafeC), 'bytes survive round trip');
-{$IFDEF CASTALIA_MODERN}
-  CheckEquals(4, Length(CafeC), 'one code unit per character');
-{$ELSE}
   CheckEquals(5, Length(CafeC), 'D7: TCString holds UTF-8 bytes');
-{$ENDIF}
 end;
 
 procedure TTestCastaliaStrings.AsciiUnchanged;
