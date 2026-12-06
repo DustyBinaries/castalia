@@ -40,6 +40,10 @@ test: all
 clean:
 	@if exist $(BUILD)\nul rmdir /S /Q $(BUILD)
 
+# The mock SMTP server's own tests (Python 3.8+ on PATH).
+test-tools:
+	python -I tools\test_mock_smtp.py
+
 # Adapter tests: need Zeos 7.2.4 and a native client (sqlite3.dll or winsqlite3.dll).
 # Set CASTALIA_FB_DB (and optionally _HOST/_USER/_PASSWORD) to include Firebird.
 $(DATABUILD)\CastaliaDataTests.exe: CastaliaDataTests.dpr TestCastaliaDataAdapters.pas $(BLOG)\BlogMigrations.pas $(BLOG)\BlogPost.pas $(BLOG)\BlogComment.pas $(BLOG)\BlogSeeders.pas $(SRC)\CastaliaSeed.pas $(SRC)\CastaliaQueue.pas $(SRC)\CastaliaQueueDb.pas $(SRC)\CastaliaModel.pas $(SRC)\CastaliaDataZeos.pas $(SRC)\CastaliaDatabase.pas $(SRC)\CastaliaData.pas $(SRC)\CastaliaQuery.pas
