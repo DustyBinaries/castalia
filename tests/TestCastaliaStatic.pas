@@ -6,7 +6,7 @@ interface
 
 uses
   Windows, Classes, SysUtils, TestFramework,
-  CastaliaStrings, CastaliaHttp, CastaliaRouter, CastaliaStatic;
+  CastaliaStrings, CastaliaHttp, CastaliaRouter, CastaliaStatic, CastaliaDates;
 
 type
   TTestStaticFiles = class(TTestCase)
@@ -38,6 +38,7 @@ type
     procedure IfNoneMatchGives304;
     procedure StaleEtagGives200;
     procedure IfModifiedSinceGives304;
+    procedure IfModifiedSinceComparesDates;
     procedure MaxAffectsCacheControl;
     procedure HeadIsAnsweredByGetRoute;
     procedure NonAsciiFileName;
@@ -362,6 +363,40 @@ begin
   R2 := Get('/assets/app.css', 'If-Modified-Since=' + Stamp + '|If-None-Match="stale"');
   try
     CheckEquals(200, R2.Status);
+  finally
+    R2.Free;
+  end;
+end;
+
+procedure TTestStaticFiles.IfModifiedSinceComparesDates;
+var
+  R, R2: TCastaliaResponse;
+  Modified: TDateTime;
+begin
+  R := Get('/assets/app.css');
+  try
+    Check(TryParseHttpDate(R.Header('Last-Modified'), Modified), 'Last-Modified parses');
+  finally
+    R.Free;
+  end;
+  { a client date after the file's: not modified }
+  R2 := Get('/assets/app.css', 'If-Modified-Since=' + HttpDate(Modified + 1));
+  try
+    CheckEquals(304, R2.Status, 'later date');
+  finally
+    R2.Free;
+  end;
+  { before it: the file is newer, send it }
+  R2 := Get('/assets/app.css', 'If-Modified-Since=' + HttpDate(Modified - 1));
+  try
+    CheckEquals(200, R2.Status, 'earlier date');
+  finally
+    R2.Free;
+  end;
+  { not a date: ignored }
+  R2 := Get('/assets/app.css', 'If-Modified-Since=yesterday');
+  try
+    CheckEquals(200, R2.Status, 'garbage');
   finally
     R2.Free;
   end;

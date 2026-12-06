@@ -37,7 +37,7 @@ unit CastaliaStatic;
 interface
 
 uses
-  Classes, SysUtils, Windows, CastaliaStrings, CastaliaHttp, CastaliaRouter;
+  Classes, SysUtils, Windows, CastaliaStrings, CastaliaHttp, CastaliaRouter, CastaliaDates;
 
 type
   EStaticError = class(Exception);
@@ -66,28 +66,10 @@ type
   when unknown). Text-like types carry charset=utf-8. }
 function MimeTypeFor(const AFileName: TCString): TCString;
 
-{ RFC 7231 date, e.g. 'Thu, 03 Dec 2026 14:18:18 GMT'. ADateTimeUtc is UTC. }
-function HttpDate(ADateTimeUtc: TDateTime): TCString;
-
 implementation
 
 const
   ParamName = 'path';
-
-  DayNames: array[1..7] of string =
-    ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat');
-  MonthNames: array[1..12] of string =
-    ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec');
-
-function HttpDate(ADateTimeUtc: TDateTime): TCString;
-var
-  Y, M, D, H, N, S, MS: Word;
-begin
-  DecodeDate(ADateTimeUtc, Y, M, D);
-  DecodeTime(ADateTimeUtc, H, N, S, MS);
-  Result := Format('%s, %.2d %s %.4d %.2d:%.2d:%.2d GMT',
-    [DayNames[DayOfWeek(ADateTimeUtc)], D, MonthNames[M], Y, H, N, S]);
-end;
 
 function MimeTypeFor(const AFileName: TCString): TCString;
 var
@@ -202,6 +184,7 @@ var
   FileName, ETag, Modified, IfNoneMatch, IfModifiedSince: string;
   SR: TSearchRec;
   SysTime: TSystemTime;
+  ModifiedUtc, SinceUtc: TDateTime;
   FileSize: Int64;
   Found, NotModified: Boolean;
 begin
@@ -223,7 +206,8 @@ begin
     ETag := '"' + IntToHex(FileSize, 1) + '-' +
       IntToHex(SR.FindData.ftLastWriteTime.dwHighDateTime, 1) +
       IntToHex(SR.FindData.ftLastWriteTime.dwLowDateTime, 8) + '"';
-    Modified := HttpDate(SystemTimeToDateTime(SysTime));
+    ModifiedUtc := SystemTimeToDateTime(SysTime);
+    Modified := HttpDate(ModifiedUtc);
   finally
     SysUtils.FindClose(SR);
   end;
@@ -242,7 +226,9 @@ begin
   if IfNoneMatch <> '' then
     NotModified := (IfNoneMatch = '*') or (Pos(ETag, IfNoneMatch) > 0)
   else
-    NotModified := (IfModifiedSince <> '') and (IfModifiedSince = Modified);
+    { not modified when the file is no newer than the client's date (RFC 7232); an
+      unparseable date is ignored }
+    NotModified := TryParseHttpDate(IfModifiedSince, SinceUtc) and (ModifiedUtc < SinceUtc + 1 / 86400);
 
   if NotModified then
   begin

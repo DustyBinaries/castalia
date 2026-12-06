@@ -23,13 +23,13 @@
 ---
 
 ## Phase 0: Foundations
-- [ ] Repo layout: `src/core`, `src/http`, `src/glassbead`, `src/magister`, `src/muses`, `tests`, `skeleton`
+- [x] Repo layout: kept flat instead of the planned `src/core`, `src/http`, `src/glassbead` split: `src/` (about 50 units, each named for its component), `magister/`, `muses/`, `examples/`, `tests/`, `docs/`. Subfolders would change every unit path in the `.dpr` files, Makefiles, the `castalia=` setting in generated projects and the docs, for no gain with a flat, prefixed unit naming. `skeleton` is `magister new`
 - [x] Compatibility include file (`castalia.inc`) with version defines
-- [ ] Core utilities: string helpers, UTF-8, dates, logging interface
+- [x] Core utilities: string helpers and UTF-8 (`CastaliaStrings`), dates (`CastaliaDates`: UTC now, Unix time, HTTP dates, ISO 8601; `docs/dates.md`), logging (`CastaliaLog`)
 - [x] JSON via json4delphi (`%COMPONENTES%\ACBr\Fontes\Terceiros\json4delphi\src`; wrap it, don't write our own parser): `CastaliaJson` wrapper
-- [ ] Config loader (`.ini`/JSON plus environment overrides)
-- [ ] Service container and service provider interface
-- [ ] **Exit:** the whole core compiles on D7 with unit tests passing (it does; the box stays open until the repo layout and logging items above are done)
+- [x] Config loader (`CastaliaConfig`: `.ini` plus `CASTALIA_*` environment overrides; JSON config was dropped, one format is enough)
+- [x] Service container and service provider interface (`CastaliaContainer`; the provider role is `IMuse.Register` in `CastaliaMuse`)
+- [x] **Exit:** the whole core compiles on D7 with unit tests passing (`scripts/ci.ps1`: clean build, 985 tests)
 
 ## Phase 1: HTTP kernel
 - [x] `IRequest`/`IResponse` over Indy: headers, query, form, multipart, JSON body, cookies, uploads (as `TCastaliaRequest`/`TCastaliaResponse`: `Input`, `UploadedFile`, `RawBody`; `docs/http.md`)

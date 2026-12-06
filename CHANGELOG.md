@@ -9,10 +9,19 @@ The version number lives in `src/CastaliaVersion.pas`.
 
 ### Added
 
+- `CastaliaDates`: `UtcNow`, `UnixNow`, Unix conversions, `HttpDate`/`TryParseHttpDate`,
+  `FormatIso8601Utc`/`TryParseIso8601`; `docs/dates.md`.
 - CI: `scripts/ci.ps1` (clean build with Delphi 7, DUnit suite, optional extended checks) and a
   GitHub Actions workflow for a self-hosted runner; `docs/ci.md`.
 - `docs/deployment.md`: running as a Windows Service behind nginx or Caddy, settings to review,
   checklist. States that Linux is not supported.
+
+### Changed
+
+- **Breaking:** `UtcNow` moved from `CastaliaLog`, `QueueUnixNow` (now `UnixNow`) from
+  `CastaliaQueue` and `HttpDate` from `CastaliaStatic` into `CastaliaDates`; add it to `uses`.
+- Static files compare `If-Modified-Since` as a date (304 when the file is no newer) instead of
+  by exact text, and ignore a value that is not a valid HTTP date.
 
 ## [0.1.0] - 2026-12-06
 

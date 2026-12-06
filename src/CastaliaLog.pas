@@ -142,27 +142,15 @@ procedure FieldsFromArray(const AValues: array of const; AFields: TStrings);
 { 'debug', 'info', 'warn'/'warning', 'error' (any case); False for anything else. }
 function ParseLogLevel(const AText: string; out ALevel: TLogLevel): Boolean;
 function LogLevelName(ALevel: TLogLevel): string;
-{ The current UTC time. }
-function UtcNow: TDateTime;
-
 implementation
 
 uses
-  Windows, CastaliaJson;
+  Windows, CastaliaJson, CastaliaDates;
 
 const
   KindText = 0;
   KindNumber = 1;
   KindBool = 2;
-
-function UtcNow: TDateTime;
-var
-  ST: TSystemTime;
-begin
-  GetSystemTime(ST);
-  Result := EncodeDate(ST.wYear, ST.wMonth, ST.wDay) +
-    EncodeTime(ST.wHour, ST.wMinute, ST.wSecond, ST.wMilliseconds);
-end;
 
 function LogLevelName(ALevel: TLogLevel): string;
 begin

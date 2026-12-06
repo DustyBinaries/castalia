@@ -13,6 +13,8 @@ uses
   TestCastaliaQuery in 'TestCastaliaQuery.pas',
   TestCastaliaModel in 'TestCastaliaModel.pas',
   TestCastaliaSeed in 'TestCastaliaSeed.pas',
+  TestCastaliaDates in 'TestCastaliaDates.pas',
+  CastaliaDates in '..\src\CastaliaDates.pas',
   TestCastaliaServices in 'TestCastaliaServices.pas',
   TestCastaliaQueue in 'TestCastaliaQueue.pas',
   TestCastaliaLog in 'TestCastaliaLog.pas',

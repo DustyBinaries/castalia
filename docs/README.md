@@ -19,6 +19,7 @@ actually built.
 | [Magister CLI](magister.md) | `magister\`, `CastaliaRouteList` | `new`/`build`/`serve`, `route:list`, `make:*`, how apps expose their route table |
 | [Static files](static.md) | `CastaliaStatic` | serving a folder: MIME types, ETag/304, path-traversal protection |
 | [JSON](json.md) | `CastaliaJson` | `JsonStr`, `JsonParseFlat`, UTF-8 handling over json4delphi |
+| [Dates and times](dates.md) | `CastaliaDates` | UTC now, Unix seconds, HTTP dates and ISO 8601 formatting and parsing |
 | [Strings](strings.md) | `CastaliaStrings` | `TCString`, the UTF-8 convention, edge converters |
 | [Configuration](configuration.md) | `CastaliaConfig` | INI files with environment overrides |
 | [Cache, events, scheduler](services.md) | `CastaliaCache`, `CastaliaEvents`, `CastaliaScheduler` | memory cache with TTL and `Remember`, event dispatcher with listeners and `*`, in-process scheduler (every/hourly/daily) |

@@ -36,7 +36,7 @@ unit CastaliaQueue;
 interface
 
 uses
-  SysUtils, Classes, Contnrs, SyncObjs, Windows, CastaliaStrings, CastaliaEvents;
+  SysUtils, Classes, Contnrs, SyncObjs, Windows, CastaliaStrings, CastaliaEvents, CastaliaDates;
 
 const
   DefaultMaxAttempts = 3;
@@ -183,8 +183,6 @@ type
     property PollMs: Integer read FPollMs write FPollMs;
   end;
 
-{ Unix seconds, UTC. }
-function QueueUnixNow: Int64;
 function ValidJobName(const AName: string): Boolean;
 { Cuts an error text to MaxJobErrorBytes. }
 function ClipJobError(const AText: TCString): TCString;
@@ -215,14 +213,6 @@ type
     destructor Destroy; override;
     procedure Quit;
   end;
-
-function QueueUnixNow: Int64;
-var
-  ST: TSystemTime;
-begin
-  Windows.GetSystemTime(ST);
-  Result := Round((SystemTimeToDateTime(ST) - 25569) * 86400);
-end;
 
 function ValidJobName(const AName: string): Boolean;
 var
@@ -264,7 +254,7 @@ begin
   if Assigned(FClock) then
     Result := FClock
   else
-    Result := QueueUnixNow;
+    Result := UnixNow;
 end;
 
 { Validates a Push; returns the attempts to store. }

@@ -107,7 +107,9 @@ Indy threads can call it concurrently.
 - `CStrToFileName` / `FileNameToCStr` in [Strings](strings.md): request paths are UTF-8
   `TCString`s, and Delphi 7 file APIs want the ANSI code page. `Serve` converts, so
   `/caf<e-acute>.txt` finds the file whatever the code page.
-- `HttpDate(UtcDateTime)`: the `Last-Modified` format (`Thu, 03 Dec 2026 14:18:18 GMT`).
+- `HttpDate(UtcDateTime)` (now in `CastaliaDates`, see `dates.md`): the `Last-Modified` format
+  (`Thu, 03 Dec 2026 14:18:18 GMT`). `If-Modified-Since` is parsed and compared as a date
+  (304 when the file is no newer); a value that is not a valid HTTP date is ignored.
 
 ## Testing
 
