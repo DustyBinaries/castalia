@@ -7,6 +7,11 @@ The version number lives in `src/CastaliaVersion.pas`.
 
 ## [Unreleased]
 
+### Added
+
+- `docs/deployment.md`: running as a Windows Service behind nginx or Caddy, settings to review,
+  checklist. States that Linux is not supported.
+
 ## [0.1.0] - 2026-12-06
 
 First tagged release: phases 0 to 8 of the [roadmap](ROADMAP.md). Delphi 7 on Windows only.
@@ -42,7 +47,7 @@ The API is not stable yet (see "Versioning").
 
 - No on-disk template cache, custom directives from muses, runtime (DLL) muses, or CI.
 - TLS 1.3 and SNI need a reverse proxy.
-- Deployment notes for Linux are not written.
+- Linux is not supported (see `docs/deployment.md`).
 
 [Unreleased]: https://github.com/DustyBinaries/castalia/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/DustyBinaries/castalia/releases/tag/v0.1.0

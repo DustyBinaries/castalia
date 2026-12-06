@@ -89,7 +89,7 @@ First-party muses make good dogfooding: Auth, Mailer, Admin scaffolding, OpenAPI
 ## Phase 8: Production hardening
 - [x] TLS, request limits, timeouts, graceful shutdown (`EnableTls` over OpenSSL 1.0.x with HSTS, `MaxBodyBytes`, `ReadTimeoutMs`, `MaxConnections`, draining `Stop`; `docs/tls.md`. TLS 1.3 and SNI need a proxy)
 - [x] Structured logging, health endpoint, metrics hooks (`CastaliaLog` levels and console/file/JSON sinks, request id and access log, `Health` 503 while draining, `CastaliaMetrics` plus the `muses/metrics` muse; `docs/logging.md`, `docs/metrics.md`). Graceful shutdown (`Stop` drains running requests) is done too; TLS, request limits and timeouts are partly there (`MaxBodyBytes`, `ReadTimeoutMs`), server TLS is not.
-- [ ] Windows Service and Linux (FPC/Delphi Linux) deployment notes
+- [x] Windows Service and Linux (FPC/Delphi Linux) deployment notes (`docs/deployment.md`: Windows Service behind nginx or Caddy; Linux is not a target, since Delphi 7 has none and the framework uses Win32 directly)
 - [x] Load tests and profiling, memory-leak checks (FastMM in full-debug mode) (`make load`, `make test-leaks`, `make load-leaks`; the suite and the server under load leak nothing but three Indy globals, and FastMM4 nearly doubles throughput over Delphi 7's memory manager; `docs/loadtest.md`)
 - [x] Security review: headers, path traversal in static files, upload handling (default security headers, Secure session cookie on TLS, CRLF checks tested; written up with the gaps left to the app in `docs/security.md`)
 
