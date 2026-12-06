@@ -42,6 +42,7 @@ type
     procedure PaginateCountsThenPages;
     procedure InsertReturnsKey;
     procedure InsertNoKeyExecutes;
+    procedure InsertSQLiteUsesLastRowid;
     procedure InsertBadPairsRaise;
     procedure UpdateBindsSetBeforeWhere;
     procedure UpdateAndDeleteNeedWhere;
@@ -335,6 +336,19 @@ begin
   FFake.EnqueueRow(['post_id', 3]);
   CheckEquals(3, Table(FDb, 'posts').Key('post_id').Insert(['title', 'x']));
   CheckEquals('INSERT INTO "POSTS" ("TITLE") VALUES (?) RETURNING "POST_ID"', FFake.LastSql);
+end;
+
+procedure TTestCastaliaQuery.InsertSQLiteUsesLastRowid;
+begin
+  UseDialect(dSQLite);
+  FFake.EnqueueRow(['id', 9]);
+  CheckEquals(9, Table(FDb, 'posts').Insert(['title', 'Hi']));
+  CheckEquals(2, FFake.StatementCount);
+  CheckEquals('INSERT INTO "posts" ("title") VALUES (?)', FFake.SqlAt(0));
+  CheckEquals('SELECT last_insert_rowid() AS id', FFake.SqlAt(1));
+  { a key the caller supplied is returned as is, with no second statement }
+  CheckEquals(40, Table(FDb, 'posts').Insert(['id', 40, 'title', 'x']));
+  CheckEquals(3, FFake.StatementCount);
 end;
 
 procedure TTestCastaliaQuery.InsertNoKeyExecutes;

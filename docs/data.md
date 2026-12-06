@@ -1,6 +1,6 @@
 # Data layer (Phase 5)
 
-Status: **step 1 built** (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, tests in `tests/TestCastaliaQuery.pas`, no database needed). Not built yet: the Zeos adapter (`CastaliaDataZeos`), models, migrations. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
+Status: **steps 1 and 2 built** (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, `CastaliaDataZeos`). Query tests in `tests/TestCastaliaQuery.pas` need no database; adapter tests in `tests/TestCastaliaDataAdapters.pas` run against SQLite and Firebird 2.5 (`make test-data`, below). Not built yet: models, migrations. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
 
 ## Goals and non-goals
 
@@ -15,7 +15,7 @@ Status: **step 1 built** (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass
 |---|---|---|
 | `CastaliaData` | `IConnection`, `IResultSet`, `ITransaction`, `TDialect`, `EDataError`/`EQueryError`, `TCastaliaRow`/`TCastaliaRows`, `TRowsResultSet` | `CastaliaStrings` only (no DB components) |
 | `CastaliaQuery` | `IQuery`, `TQueryBuilder`, SQL generation per dialect | `CastaliaData` |
-| `CastaliaDataZeos` | `TZeosConnection` (Firebird, SQLite) | Zeos 7.2 (`%COMPONENTES%\zeos`) |
+| `CastaliaDataZeos` (built) | `ConnectSQLite(file, lib)`, `ConnectFirebird(host, db, user, password)`; ZDbc layer only, no `TDataSet` | Zeos 7.2.4 |
 | `CastaliaDataFake` | `TFakeConnection` recording SQL and returning canned rows (tests) | `CastaliaData` |
 | `CastaliaDataGlass` | `RowsToGlass`/`RowToGlass`: rows to a `TGlassValue` list/map for `@foreach` | `CastaliaData`, `CastaliaGlassBead` |
 
@@ -125,6 +125,15 @@ Open point: Firebird upper-cases unquoted names. The proposal is that migrations
 ## Build order
 
 1. ~~`CastaliaData` + `TFakeConnection` + `CastaliaQuery` with the SQL-generation tests (no DB needed).~~ Done.
-2. `CastaliaDataZeos` with SQLite tests, then Firebird.
+2. ~~`CastaliaDataZeos` with SQLite tests, then Firebird.~~ Done.
 3. `Req.Scope` factory registration and a small example (`examples/blog` skeleton).
 4. Models, then migrations (`make:migration`, `migrate`, `migrate:rollback`).
+
+## Zeos adapter notes
+
+- **Version:** Zeos **7.2.4** (`%COMPONENTES%\zeos-7.2.4-stable`), the last line that compiles on D7; 8.x does not. Put `src\core;dbc;parsesql;plain` on the unit path and `src` (for `Zeos.inc`) on the include path. Only the ZDbc units are used, so no VCL `DB` dependency. `CastaliaDataZeos` uses the SQLite and Firebird driver units, so both link in.
+- **SQLite needs a 32-bit `sqlite3.dll`.** Point `CASTALIA_SQLITE_LIB` at one (Delphi Studio 21.0 ships `bin\sqlite3.dll`, SQLite 3.8.10.2), or put one next to the exe. Windows' own `winsqlite3.dll` crashes Zeos 7.2 on `Open`.
+- **No `RETURNING` on SQLite.** That DLL is far older than 3.35, so for SQLite `Insert` runs the INSERT and then `SELECT last_insert_rowid()` (the key must be the `INTEGER PRIMARY KEY`), or returns the key the caller passed. Firebird uses `RETURNING`.
+- **Firebird:** `fbclient.dll` (32-bit) must be on the path. Text is UTF-8 (`codepage=UTF8`), field names come back lower-cased, `NUMERIC/DECIMAL` arrive as `Double`, booleans bind as 0/1.
+- **Running the adapter tests:** `make test-data` in `tests\` builds `build\data\CastaliaDataTests.exe`. It always runs the SQLite suite. Set `CASTALIA_FB_DB` (server-side path of an existing UTF-8 database; plus `CASTALIA_FB_HOST`, `CASTALIA_FB_USER`, `CASTALIA_FB_PASSWORD`) to run the same 11 tests on Firebird 2.5. The tests create and drop one table, `CASTALIA_T`.
+- **Still open:** one connection per request is not wrapped in a container factory yet (`IConnectionFactory` and the scoped registration), and nothing pools connections.

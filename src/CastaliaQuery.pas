@@ -615,14 +615,32 @@ begin
   end;
   Sql := 'INSERT INTO ' + FTable + ' (' + Cols + ') VALUES (' + Marks + ')';
   Result := 0;
-  if AWithKey then
+  if not AWithKey then
   begin
-    if FKey = '' then KeyCol := QuoteName(FDialect, 'id', False) else KeyCol := FKey;
+    FDb.Execute(Sql, Values);
+    Exit;
+  end;
+  if FKey = '' then KeyCol := QuoteName(FDialect, 'id', False) else KeyCol := FKey;
+  if FDialect = dFirebird then
+  begin
     Rs := FDb.Query(Sql + ' RETURNING ' + KeyCol, Values);
     if Rs.Next then Result := Rs.AsInteger(Rs.FieldName(0));
   end
   else
+  begin
+    { SQLite: RETURNING needs 3.35 and the DLLs in the wild are older, so use the
+      connection's last rowid (the key column must be the INTEGER PRIMARY KEY), or the
+      key the caller gave. }
     FDb.Execute(Sql, Values);
+    for I := 0 to N - 1 do
+      if SameText(QuoteName(FDialect, VarToStr(APairs[I * 2]), False), KeyCol) then
+      begin
+        Result := Values[I];
+        Exit;
+      end;
+    Rs := FDb.Query('SELECT last_insert_rowid() AS id', []);
+    if Rs.Next then Result := Rs.AsInteger('id');
+  end;
 end;
 
 function TQueryBuilder.Insert(const APairs: array of Variant): Int64;

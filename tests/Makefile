@@ -18,6 +18,9 @@ MAGISTER  = ..\magister
 EXAMPLE   = ..\examples\users-api
 TODO      = ..\examples\todo-app
 BUILD     = build
+ZEOS      = $(COMPONENTES)\zeos-7.2.4-stable\src
+ZEOSDIRS  = $(ZEOS)\core;$(ZEOS)\dbc;$(ZEOS)\parsesql;$(ZEOS)\plain
+DATABUILD = build\data
 
 DCCFLAGS  = -Q -N$(BUILD) -E$(BUILD) -U"$(SRC);$(DUNIT);$(INDY);$(JSON4D)" -I"$(SRC);$(ACBRINC)"
 
@@ -35,3 +38,12 @@ test: all
 
 clean:
 	@if exist $(BUILD)\nul rmdir /S /Q $(BUILD)
+
+# Adapter tests: need Zeos 7.2.4 and a native client (sqlite3.dll or winsqlite3.dll).
+# Set CASTALIA_FB_DB (and optionally _HOST/_USER/_PASSWORD) to include Firebird.
+$(DATABUILD)\CastaliaDataTests.exe: CastaliaDataTests.dpr TestCastaliaDataAdapters.pas $(SRC)\CastaliaDataZeos.pas $(SRC)\CastaliaData.pas $(SRC)\CastaliaQuery.pas
+	@if not exist $(DATABUILD)\nul mkdir $(DATABUILD)
+	$(DCC) -Q -N$(DATABUILD) -E$(DATABUILD) -U"$(SRC);$(DUNIT);$(ZEOSDIRS)" -I"$(SRC);$(ZEOS)" CastaliaDataTests.dpr
+
+test-data: $(DATABUILD)\CastaliaDataTests.exe
+	$(DATABUILD)\CastaliaDataTests.exe
