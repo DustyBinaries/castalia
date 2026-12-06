@@ -5,16 +5,17 @@ program CastaliaBlog;
 
     config      blog.ini + CASTALIA_* environment overrides   (CastaliaConfig)
     data        db.* keys, one connection per request          (CastaliaDatabase, CastaliaDataZeos)
+    migrations  versioned schema changes                       (BlogMigrations, CastaliaMigrate)
     controllers published methods are actions                  (BlogController)
     views       Glass Bead layout, pages, forms                (views\)
     auth        sessions, CSRF, /admin guarded                 (BlogAuth)
 
-  Run it from this directory. First start creates the table (BlogSchema). }
+  Run it from this directory. The table comes from migrations (BlogMigrations), applied at start. }
 
 {$APPTYPE CONSOLE}
 
 uses
-  SysUtils,
+  SysUtils, Classes,
   CastaliaStrings in '..\..\src\CastaliaStrings.pas',
   CastaliaConfig in '..\..\src\CastaliaConfig.pas',
   CastaliaContainer in '..\..\src\CastaliaContainer.pas',
@@ -27,11 +28,12 @@ uses
   CastaliaGlassBead in '..\..\src\CastaliaGlassBead.pas',
   CastaliaData in '..\..\src\CastaliaData.pas',
   CastaliaDatabase in '..\..\src\CastaliaDatabase.pas',
+  CastaliaMigrate in '..\..\src\CastaliaMigrate.pas',
   CastaliaDataZeos in '..\..\src\CastaliaDataZeos.pas',
   CastaliaApp in '..\..\src\CastaliaApp.pas',
   CastaliaRouteList in '..\..\src\CastaliaRouteList.pas',
   BlogText in 'BlogText.pas',
-  BlogSchema in 'BlogSchema.pas',
+  BlogMigrations in 'BlogMigrations.pas',
   BlogView in 'BlogView.pas',
   BlogAuth in 'BlogAuth.pas',
   BlogController in 'BlogController.pas';
@@ -46,6 +48,9 @@ var
   View: IBlogView;
   Scope: TCastaliaScope;
   Db: IConnection;
+  Migrator: TMigrator;
+  MigLog: TStringList;
+  Handled: Boolean;
   Port: Integer;
   ViewsDir, SessionDir, AppKey, UserName, UserPassword: string;
 begin
@@ -54,6 +59,8 @@ begin
   Sessions := nil;
   Auth := nil;
   Views := nil;
+  Migrator := nil;
+  Handled := False;
   try
     Config.LoadFromFile('blog.ini');                    { optional }
     Port := Config.GetInt('port', 8082);                { CASTALIA_PORT }
@@ -69,6 +76,36 @@ begin
     Users := TMemoryUserProvider.Create;     { refcounted through IUserProvider: not freed by hand }
     Auth := TBlogAuth.Create(Users);
 
+    { the per-request connection (db.* keys). Open one now for the migrations, so a wrong
+      host, password or library stops startup with a clear message. }
+    AddZeosDatabase(App.Container, Config);
+    Scope := TCastaliaScope.Create(App.Container);
+    try
+      Db := Database(Scope);
+      Migrator := TMigrator.Create(Db);
+      RegisterBlogMigrations(Migrator);
+      Handled := RunMigrationCommand(Migrator);   { -castalia-migrate[-rollback|-status] }
+      if not Handled then
+        if Config.GetBool('db.auto_migrate', True) then      { CASTALIA_DB_AUTO_MIGRATE }
+        begin
+          MigLog := TStringList.Create;
+          try
+            Migrator.Log := MigLog;
+            Migrator.Migrate;
+            WriteLn(TrimRight(MigLog.Text));
+          finally
+            Migrator.Log := nil;
+            MigLog.Free;
+          end;
+        end;
+    finally
+      Migrator.Free;
+      Migrator := nil;
+      Db := nil;
+      Scope.Free;
+    end;
+    if Handled then Exit;
+
     if AppKey = 'dev-only-key-change-me!!' then
       WriteLn('WARNING: using the built-in development app.key; set CASTALIA_APP_KEY');
     if UserPassword = '' then
@@ -78,18 +115,6 @@ begin
     end;
     Users.Add(UserName, '1', UserPassword);
     WriteLn('Admin: sign in as "', UserName, '" with password "', UserPassword, '"');
-
-    { the per-request connection (db.* keys); open one now to create the table, so a
-      wrong host, password or library stops startup with a clear message }
-    AddZeosDatabase(App.Container, Config);
-    Scope := TCastaliaScope.Create(App.Container);
-    try
-      Db := Database(Scope);
-      EnsureSchema(Db);
-      Db := nil;
-    finally
-      Scope.Free;
-    end;
 
     View := TBlogView.Create(Views, Auth.Csrf, Auth.Auth);
     App.Container.AddInstance(IBlogView, View);

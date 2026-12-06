@@ -30,6 +30,20 @@ function CmdMakeMiddleware(AArgs, AOut: TStrings): Integer;
   properties. No --fields gives one Id: Integer. }
 function CmdMakeModel(AArgs, AOut: TStrings): Integer;
 
+{ make:migration <name> [--dir=<folder>] [--force]
+  Writes <folder>\<Name>Migration.pas: a TMigration with the date-stamped name, Up and
+  Down stubs (see CastaliaMigrate). 'create_posts_table' and 'CreatePostsTable' are the
+  same name. }
+function CmdMakeMigration(AArgs, AOut: TStrings): Integer;
+
+{ migrate | migrate:rollback [--steps=N] | migrate:status, each with an optional
+  <app.exe>: run the app with -castalia-migrate, -castalia-migrate-rollback[=N] or
+  -castalia-migrate-status (see CastaliaMigrate; the app must call
+  RunMigrationCommand) and show what it prints. The exit code is the app's. }
+function CmdMigrate(AArgs, AOut: TStrings): Integer;
+function CmdMigrateRollback(AArgs, AOut: TStrings): Integer;
+function CmdMigrateStatus(AArgs, AOut: TStrings): Integer;
+
 { route:list [<app.exe>]
   Runs the app with -castalia-routes (see CastaliaRouteList) in the current
   directory and shows its route table. Without an argument it uses the only .exe in
@@ -47,7 +61,7 @@ function ExtractRouteTable(AOutput, ATable: TStrings): Boolean;
 implementation
 
 type
-  TUnitKind = (ukController, ukMiddleware, ukModel);
+  TUnitKind = (ukController, ukMiddleware, ukModel, ukMigration);
 
 const
   CRLF = #13#10;
@@ -66,6 +80,10 @@ begin
   AOut.Add('      --force          overwrite an existing file');
   AOut.Add('  make:middleware <Name> [options]  generate a middleware unit (--dir, --force)');
   AOut.Add('  make:model <Name> [options]       generate a model unit (--fields=name:string,age:int, --dir, --force)');
+  AOut.Add('  make:migration <name> [options]   generate a migration unit (--dir, --force)');
+  AOut.Add('  migrate [app.exe]               apply pending migrations (the app runs them)');
+  AOut.Add('  migrate:rollback [--steps=N] [app.exe]   undo the last N batches (default 1)');
+  AOut.Add('  migrate:status [app.exe]        list migrations, applied or pending');
   AOut.Add('  help                            this text');
 end;
 
@@ -116,6 +134,7 @@ begin
   case AKind of
     ukMiddleware: Kind := 'middleware';
     ukModel: Kind := 'model';
+    ukMigration: Kind := 'migration';
   else
     Kind := 'controller';
   end;
@@ -154,9 +173,12 @@ begin
     case AKind of
       ukMiddleware: Base := MiddlewareBaseName(Name);
       ukModel: Base := ModelBaseName(Name);
+      ukMigration: Base := MigrationBaseName(Name);
     else
       Base := ControllerBaseName(Name);
     end;
+    if AKind = ukMigration then
+      Source := MigrationSource(Base, FormatDateTime('yyyy_mm_dd_hhnnss', Now));
     if AKind = ukModel then
     begin
       Fields := TStringList.Create;
@@ -181,6 +203,13 @@ begin
         Source := MiddlewareSource(Base);
         Hint := 'Add ' + UnitName + ' to the program''s uses clause and register it:' + CRLF +
           MiddlewareRegistration(Base);
+      end;
+    ukMigration:
+      begin
+        UnitName := MigrationUnitName(Base);
+        Hint := 'Add ' + UnitName + ' to the uses clause and register it with the others:' + CRLF +
+          MigrationRegistration(Base) + CRLF +
+          'then run it with: magister migrate';
       end;
     ukModel:
       begin
@@ -318,7 +347,7 @@ begin
   Result := True;
 end;
 
-function FindAppExe(AOut: TStrings): string;
+function FindAppExe(const ACmd: string; AOut: TStrings): string;
 var
   SR: TSearchRec;
   Dir: string;
@@ -340,9 +369,9 @@ begin
   begin
     Result := '';
     if Count = 0 then
-      AOut.Add('route:list: no app given and no .exe in ' + Dir)
+      AOut.Add(ACmd + ': no app given and no .exe in ' + Dir)
     else
-      AOut.Add('route:list: several .exe files in ' + Dir + '; name the app: magister route:list <app.exe>');
+      AOut.Add(ACmd + ': several .exe files in ' + Dir + '; name the app: magister ' + ACmd + ' <app.exe>');
   end;
 end;
 
@@ -365,7 +394,7 @@ begin
   end;
   Result := 1;
   if AArgs.Count = 1 then Exe := ExpandFileName(AArgs[0])
-  else Exe := FindAppExe(AOut);
+  else Exe := FindAppExe('route:list', AOut);
   if Exe = '' then Exit;
   if not FileExists(Exe) then
   begin
@@ -409,6 +438,92 @@ begin
   end;
 end;
 
+function CmdMakeMigration(AArgs, AOut: TStrings): Integer;
+begin
+  Result := MakeUnit('make:migration', ukMigration, AArgs, AOut);
+end;
+
+{ Runs the app with ASwitch and relays its output; AArgs holds at most the app path
+  (and --steps=N when ASteps is allowed). }
+function RunAppSwitch(const ACmd, ASwitch: string; AAllowSteps: Boolean;
+  AArgs, AOut: TStrings): Integer;
+var
+  I: Integer;
+  Flag, Value, Exe, Switch: string;
+  Raw: TStringList;
+  Code: Cardinal;
+begin
+  Result := 2;
+  Exe := '';
+  Switch := ASwitch;
+  for I := 0 to AArgs.Count - 1 do
+    if SplitFlag(AArgs[I], Flag, Value) then
+    begin
+      if AAllowSteps and (Flag = '--steps') and (StrToIntDef(Value, 0) > 0) then
+        Switch := ASwitch + '=' + Value
+      else
+      begin
+        AOut.Add(ACmd + ': unknown or incomplete option "' + AArgs[I] + '"');
+        Exit;
+      end;
+    end
+    else if Exe = '' then Exe := ExpandFileName(AArgs[I])
+    else
+    begin
+      AOut.Add(ACmd + ': unexpected argument "' + AArgs[I] + '"');
+      Exit;
+    end;
+  Result := 1;
+  if Exe = '' then Exe := FindAppExe(ACmd, AOut);
+  if Exe = '' then Exit;
+  if not FileExists(Exe) then
+  begin
+    AOut.Add(ACmd + ': ' + Exe + ' does not exist (build the app first).');
+    Exit;
+  end;
+  Raw := TStringList.Create;
+  try
+    try
+      Code := RunCaptured('"' + Exe + '" -' + Switch, Raw);
+    except
+      on E: EMagisterError do
+      begin
+        AOut.Add(ACmd + ': ' + E.Message);
+        Exit;
+      end;
+    end;
+    AOut.AddStrings(Raw);
+    if Code = 0 then Result := 0
+    else
+    begin
+      Result := 1;
+      if Raw.Count = 0 then
+      begin
+        AOut.Add(ACmd + ': ' + ExtractFileName(Exe) + ' failed (exit code ' + IntToStr(Code) + ').');
+        AOut.Add('Add this after the migrations are registered and before App.Start:');
+        AOut.Add('  if RunMigrationCommand(Migrator) then Exit;   // unit CastaliaMigrate');
+      end;
+    end;
+  finally
+    Raw.Free;
+  end;
+end;
+
+function CmdMigrate(AArgs, AOut: TStrings): Integer;
+begin
+  Result := RunAppSwitch('migrate', 'castalia-migrate', False, AArgs, AOut);
+end;
+
+function CmdMigrateRollback(AArgs, AOut: TStrings): Integer;
+begin
+  Result := RunAppSwitch('migrate:rollback', 'castalia-migrate-rollback', True, AArgs, AOut);
+end;
+
+function CmdMigrateStatus(AArgs, AOut: TStrings): Integer;
+begin
+  Result := RunAppSwitch('migrate:status', 'castalia-migrate-status', False, AArgs, AOut);
+end;
+
 function RunCommand(AArgs, AOut: TStrings): Integer;
 var
   Cmd: string;
@@ -428,6 +543,10 @@ begin
     if Cmd = 'make:controller' then Result := CmdMakeController(Rest, AOut)
     else if Cmd = 'make:middleware' then Result := CmdMakeMiddleware(Rest, AOut)
     else if Cmd = 'make:model' then Result := CmdMakeModel(Rest, AOut)
+    else if Cmd = 'make:migration' then Result := CmdMakeMigration(Rest, AOut)
+    else if Cmd = 'migrate' then Result := CmdMigrate(Rest, AOut)
+    else if Cmd = 'migrate:rollback' then Result := CmdMigrateRollback(Rest, AOut)
+    else if Cmd = 'migrate:status' then Result := CmdMigrateStatus(Rest, AOut)
     else if Cmd = 'route:list' then Result := CmdRouteList(Rest, AOut)
     else
     begin

@@ -46,6 +46,21 @@ function ModelBaseName(const AInput: string): string;
 function ModelUnitName(const ABase: string): string;      { 'UserModel' }
 function ModelClassName(const ABase: string): string;     { 'TUser' }
 
+{ Migrations (CastaliaMigrate). 'create_posts_table', 'CreatePostsTable' and
+  'TCreatePostsTableMigration' all give the base 'CreatePostsTable' (underscores are
+  word breaks); the unit is CreatePostsTableMigration, the class TCreatePostsTable, and
+  the migration's name in the history table is <stamp>_create_posts_table. }
+function MigrationBaseName(const AInput: string): string;
+function MigrationUnitName(const ABase: string): string;      { 'CreatePostsTableMigration' }
+function MigrationClassName(const ABase: string): string;     { 'TCreatePostsTable' }
+{ 'CreatePostsTable' gives 'create_posts_table'. }
+function MigrationSnakeName(const ABase: string): string;
+{ The migration unit; AStamp is the sortable prefix, e.g. '2026_12_04_103000'. Line
+  breaks are CRLF. }
+function MigrationSource(const ABase, AStamp: string): string;
+{ The line to paste next to the other Migrator.Add calls. }
+function MigrationRegistration(const ABase: string): string;
+
 { Parses a field list such as 'name:string,age:int,active:bool' into AFields as
   PropertyName=DelphiType lines ('Name=TCString', 'Age=Integer', 'Active=Boolean').
   A field without a type is a string. Types: string/str/text, int/integer,
@@ -84,6 +99,7 @@ const
   ControllerSuffix = 'Controller';
   MiddlewareSuffix = 'Middleware';
   ModelSuffix = 'Model';
+  MigrationSuffix = 'Migration';
 
 function IsValidIdentifier(const S: string): Boolean;
 var
@@ -338,6 +354,111 @@ begin
     '      Res.Error(401, ''Missing token'');' + CRLF +
     '      Proceed := False;' + CRLF +
     '    end; }' + CRLF +
+    'end;' + CRLF + CRLF +
+    'end.' + CRLF;
+end;
+
+function MigrationBaseName(const AInput: string): string;
+var
+  Parts: TStringList;
+  I, Start: Integer;
+  Piece: string;
+begin
+  Result := BaseNameWithSuffix(AInput, MigrationSuffix, 'migration');
+  if Pos('_', Result) > 0 then
+  begin
+    Parts := TStringList.Create;
+    try
+      Start := 1;
+      for I := 1 to Length(Result) + 1 do
+        if (I > Length(Result)) or (Result[I] = '_') then
+        begin
+          Piece := Copy(Result, Start, I - Start);
+          if Piece <> '' then
+          begin
+            Piece[1] := UpCase(Piece[1]);
+            Parts.Add(Piece);
+          end;
+          Start := I + 1;
+        end;
+      Result := '';
+      for I := 0 to Parts.Count - 1 do Result := Result + Parts[I];
+    finally
+      Parts.Free;
+    end;
+    if (Result = '') or not IsValidIdentifier(Result) then
+      raise EMagisterError.Create('"' + AInput + '" is not a valid migration name.');
+  end;
+end;
+
+function MigrationUnitName(const ABase: string): string;
+begin
+  Result := ABase + MigrationSuffix;
+end;
+
+function MigrationClassName(const ABase: string): string;
+begin
+  Result := 'T' + ABase;
+end;
+
+function MigrationSnakeName(const ABase: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to Length(ABase) do
+  begin
+    if (ABase[I] in ['A'..'Z']) then
+    begin
+      if I > 1 then Result := Result + '_';
+      Result := Result + Chr(Ord(ABase[I]) + 32);
+    end
+    else
+      Result := Result + ABase[I];
+  end;
+end;
+
+function MigrationRegistration(const ABase: string): string;
+begin
+  Result := 'Migrator.Add(' + MigrationClassName(ABase) + '.Create);';
+end;
+
+function MigrationSource(const ABase, AStamp: string): string;
+var
+  C: string;
+begin
+  C := MigrationClassName(ABase);
+  Result :=
+    'unit ' + MigrationUnitName(ABase) + ';' + CRLF + CRLF +
+    '{ A migration: Up changes the schema, Down undoes it. Names sort in the order they' + CRLF +
+    '  run, so keep the date prefix. Register it with Migrator.Add(' + C + '.Create).' + CRLF +
+    '  Firebird: do not create a table and fill it in the same migration. }' + CRLF + CRLF +
+    'interface' + CRLF + CRLF +
+    'uses' + CRLF +
+    '  CastaliaStrings, CastaliaSchema, CastaliaMigrate;' + CRLF + CRLF +
+    'type' + CRLF +
+    '  ' + C + ' = class(TMigration)' + CRLF +
+    '  public' + CRLF +
+    '    function Name: TCString; override;' + CRLF +
+    '    procedure Up(ASchema: TSchema); override;' + CRLF +
+    '    procedure Down(ASchema: TSchema); override;' + CRLF +
+    '  end;' + CRLF + CRLF +
+    'implementation' + CRLF + CRLF +
+    'function ' + C + '.Name: TCString;' + CRLF +
+    'begin' + CRLF +
+    '  Result := ''' + AStamp + '_' + MigrationSnakeName(ABase) + ''';' + CRLF +
+    'end;' + CRLF + CRLF +
+    'procedure ' + C + '.Up(ASchema: TSchema);' + CRLF +
+    'begin' + CRLF +
+    '  { ASchema.CreateTable(''things'')' + CRLF +
+    '      .Id' + CRLF +
+    '      .Str(''name'', 100).NotNull' + CRLF +
+    '      .Timestamp(''created_at'').NotNull' + CRLF +
+    '      .Run; }' + CRLF +
+    'end;' + CRLF + CRLF +
+    'procedure ' + C + '.Down(ASchema: TSchema);' + CRLF +
+    'begin' + CRLF +
+    '  { ASchema.DropTable(''things''); }' + CRLF +
     'end;' + CRLF + CRLF +
     'end.' + CRLF;
 end;

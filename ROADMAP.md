@@ -60,17 +60,17 @@
 - [ ] Console tool that works without a particular IDE version installed
 - [ ] `magister new <app>` scaffolds `.dpr` + `.dof/.cfg` (D7) or `.dproj` (newer)
 - [ ] `magister serve` (build and run), `magister build --delphi=7|2007|…` (detects installs via the registry and calls `dcc32`/`msbuild`)
-- [ ] Generators: `make:controller`, `make:middleware` and `make:model` (done, `docs/magister.md`; the model is a plain published-property class until the data layer exists), `make:migration`, `make:muse`
-- [ ] `route:list` (done: the app prints its table via `RunRouteListCommand`, Magister runs it), `glassbead:compile`, `migrate`, `migrate:rollback`
+- [ ] Generators: `make:controller`, `make:middleware`, `make:model` and `make:migration` (done, `docs/magister.md`; the model is a plain published-property class until models land), `make:muse`
+- [ ] `route:list` (done: the app prints its table via `RunRouteListCommand`, Magister runs it), `migrate`, `migrate:rollback` and `migrate:status` (done: Magister runs the app with `-castalia-migrate*`, the app calls `RunMigrationCommand`), `glassbead:compile`
 - [ ] **Exit:** a new project goes from zero to running with three commands
 
 ## Phase 5: Data layer
 - [x] An abstract `IConnection` driver interface so Castalia isn't tied to one component set (done: `CastaliaData`; the Zeos 7.2.4 adapter `CastaliaDataZeos` covers Firebird 2.5 and SQLite, IBX/ADO adapters are still open; per-request connections through `CastaliaDatabase`; `docs/data.md`)
 - [x] Query builder (fluent, no generics): `Table(Db, 'users').Where('age','>',18).Get` (done: `CastaliaQuery`, refcounted `IQuery`, validated identifiers, Firebird 2.5 and SQLite grammars)
 - [ ] Active-record-style models via published properties
-- [ ] Migrations with a versioned history table, plus seeders
+- [ ] Migrations with a versioned history table, plus seeders (migrations are done: `CastaliaSchema` portable DDL, `CastaliaMigrate` with batches and per-migration transactions, tested on Firebird 2.5 and SQLite; seeders are not)
 - [x] Transactions, parameterized queries only (SQL injection safety by default) (done: `BeginTransaction` rolls back when released uncommitted; values are always bound parameters, nested transactions and savepoints are not supported yet)
-- [ ] **Exit:** CRUD plus migrations on Firebird and one other database (CRUD is done and tested on both, see `examples/blog`; migrations are what is left)
+- [ ] **Exit:** CRUD plus migrations on Firebird and one other database (CRUD and migrations are done and tested on both, see `examples/blog`; what is left is seeders and models)
 
 ## Phase 6: Application services
 - [x] Sessions (memory/file stores done, DB store arrives with the data layer), cookies with signing; see `docs/sessions.md`
@@ -108,6 +108,6 @@ First-party muses make good dogfooding: Auth, Mailer, Admin scaffolding, OpenAPI
 ## Suggested MVP milestone
 A "blog" demo app: routes, controller, Glass Bead layout, Firebird query builder, built and served via Magister, compiled on D7 and a modern Delphi.
 
-**Status:** `examples/blog` is a working skeleton (public list and posts, signed-in admin to create, edit and delete, SQLite or Firebird 2.5, tested). Still missing for the milestone: migrations in place of `BlogSchema`, building and serving it through Magister (`serve`/`build`), a compile on a modern Delphi (no CI yet), and comments or tags if you want them.
+**Status:** `examples/blog` is a working skeleton (public list and posts, signed-in admin to create, edit and delete, SQLite or Firebird 2.5, tested). Its schema is now a migration (`magister migrate`). Still missing for the milestone: building and serving it through Magister (`serve`/`build`), a compile on a modern Delphi (no CI yet), and comments or tags if you want them.
 
 If you'd like, I can turn this into a more detailed document (a Word or Markdown file) or expand any phase, for example the Glass Bead grammar or the `IMuse` interface design.

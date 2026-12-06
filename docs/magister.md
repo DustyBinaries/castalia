@@ -7,11 +7,15 @@ framework units) and builds with `make` in that folder (`build\Magister.exe`).
     magister make:controller <Name> [--resource|-r] [--dir=<folder>] [--force]
     magister make:middleware <Name> [--dir=<folder>] [--force]
     magister make:model <Name> [--fields=name:string,age:int,...] [--dir=<folder>] [--force]
+    magister make:migration <name> [--dir=<folder>] [--force]
+    magister migrate [app.exe]
+    magister migrate:rollback [--steps=N] [app.exe]
+    magister migrate:status [app.exe]
     magister help
 
 Exit codes: 0 ok, 1 the command failed, 2 usage error.
 
-Planned (ROADMAP phase 4): `new`, `serve`, `build`, `make:migration`, `migrate`. Only the commands above exist.
+Planned (ROADMAP phase 4): `new`, `serve`, `build`, `glassbead:compile`, `make:muse`. Only the commands above exist.
 
 ## route:list
 
@@ -127,3 +131,21 @@ Generated files use CRLF line breaks. `MagisterGenerators` is pure text-in/text-
 (`ControllerSource`, `ControllerBaseName`, ...) and `MagisterCommands.RunCommand`
 returns its messages in a `TStrings`, which is how `tests/TestMagister.pas` drives
 them.
+
+## make:migration, migrate, migrate:rollback, migrate:status
+
+`make:migration create_posts_table` writes `CreatePostsTableMigration.pas`: class
+`TCreatePostsTable` (a `TMigration`) named `<yyyy_mm_dd_hhnnss>_create_posts_table`,
+with `Up`/`Down` stubs. `create_posts_table`, `CreatePostsTable` and
+`TCreatePostsTableMigration` are the same name. It prints the `uses` entry and the
+`Migrator.Add(TCreatePostsTable.Create);` line to paste next to the other migrations.
+`--dir` and `--force` work as for `make:controller`.
+
+`migrate`, `migrate:rollback` and `migrate:status` run the app (like `route:list`: the
+only `.exe` in `.\build`, or the one you name) with `-castalia-migrate`,
+`-castalia-migrate-rollback[=N]` or `-castalia-migrate-status` and show what it prints.
+The app must call `RunMigrationCommand(Migrator)` (unit `CastaliaMigrate`) after it
+registers its migrations and before `Start`; an app that does not gets a hint. Run them
+from the app's folder: the app reads its config (`blog.ini`, `CASTALIA_*`) from there.
+The exit code is the app's (1 when a migration fails). `--steps=N` is for
+`migrate:rollback` only. See `docs/data.md`.

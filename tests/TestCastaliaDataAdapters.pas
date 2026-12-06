@@ -15,7 +15,7 @@ interface
 uses
   SysUtils, Variants, TestFramework, CastaliaStrings, CastaliaData,
   Classes, CastaliaConfig, CastaliaContainer, CastaliaDatabase,
-  CastaliaQuery, CastaliaDataZeos, BlogSchema;
+  CastaliaQuery, CastaliaSchema, CastaliaMigrate, CastaliaDataZeos, BlogMigrations;
 
 type
   TAdapterTests = class(TTestCase)
@@ -36,10 +36,44 @@ type
     procedure NestedTransactionRaises;
     procedure BadSqlRaisesEDataError;
     procedure FirstReturnsNilWhenNone;
-    procedure BlogSchemaCreatesAndAssignsKeys;
   end;
 
   TSqliteAdapterTests = class(TAdapterTests)
+  protected
+    function Connect: IConnection; override;
+  end;
+
+  { Schema builder and migrator on a real database. }
+  TMigrationTests = class(TTestCase)
+  protected
+    FDb: IConnection;
+    function Connect: IConnection; virtual; abstract;
+    procedure Wipe;
+    procedure SetUp; override;
+    procedure TearDown; override;
+    function NewMigrator: TMigrator;
+    function Tables(const ANames: array of string): string;
+  published
+    procedure SchemaTypesDefaultsAndKeys;
+    procedure SchemaAlterIndexAndDrop;
+    procedure MigrateRunsPendingInNameOrderAndRecordsThem;
+    procedure MigrateTwiceChangesNothing;
+    procedure NewMigrationsFormANewBatch;
+    procedure RollbackUndoesOnlyTheLastBatch;
+    procedure RollbackSeveralBatches;
+    procedure FailureUndoesThatMigrationAndStops;
+    procedure RollbackWithoutDownRaises;
+    procedure StatusListsAppliedPendingAndUnknown;
+    procedure BadAndDuplicateNamesRaise;
+    procedure BlogMigrationsWork;
+  end;
+
+  TSqliteMigrationTests = class(TMigrationTests)
+  protected
+    function Connect: IConnection; override;
+  end;
+
+  TFirebirdMigrationTests = class(TMigrationTests)
   protected
     function Connect: IConnection; override;
   end;
@@ -277,43 +311,6 @@ begin
   CheckNull(Table(FDb, 'castalia_t').Where('id', 1).First);
 end;
 
-procedure TAdapterTests.BlogSchemaCreatesAndAssignsKeys;
-var
-  A, B: Int64;
-  Row: TCastaliaRow;
-  Raised: Boolean;
-begin
-  try
-    EnsureSchema(FDb);
-    EnsureSchema(FDb);                        { running it again is harmless }
-    A := Table(FDb, 'posts').Insert(['slug', 'one', 'title', 'One', 'body', 'b',
-      'published', 1, 'created_at', Now]);
-    B := Table(FDb, 'posts').Insert(['slug', 'two', 'title', 'Two', 'body', 'b',
-      'published', 0, 'created_at', Now]);
-    Check(A > 0, 'the database assigns a key');
-    Check(B > A, 'keys increase');
-    Row := Table(FDb, 'posts').Where('slug', 'two').First;
-    try
-      CheckEquals(B, Row.AsInteger('id'));
-      CheckEquals(0, Row.AsInteger('published'));
-    finally
-      Row.Free;
-    end;
-    Raised := False;
-    try
-      Table(FDb, 'posts').InsertNoKey(['slug', 'one', 'title', 'dup', 'body', 'b',
-        'created_at', Now]);
-    except
-      on EDataError do Raised := True;
-    end;
-    Check(Raised, 'slug is unique');
-  finally
-    try FDb.Execute('drop table posts', []); except on EDataError do ; end;
-    if FDb.Dialect = dFirebird then
-      try FDb.Execute('drop generator gen_posts_id', []); except on EDataError do ; end;
-  end;
-end;
-
 { ---- adapters ---- }
 
 function TSqliteAdapterTests.Connect: IConnection;
@@ -322,6 +319,495 @@ begin
 end;
 
 function TFirebirdAdapterTests.Connect: IConnection;
+begin
+  Result := ConnectFirebird(Env('CASTALIA_FB_HOST', 'localhost'),
+    GetEnvironmentVariable('CASTALIA_FB_DB'), Env('CASTALIA_FB_USER', 'SYSDBA'),
+    Env('CASTALIA_FB_PASSWORD', 'masterkey'));
+end;
+
+{ ---- migrations ---- }
+
+type
+  TMigA = class(TMigration)
+    function Name: TCString; override;
+    procedure Up(ASchema: TSchema); override;
+    procedure Down(ASchema: TSchema); override;
+  end;
+
+  TMigB = class(TMigration)
+    function Name: TCString; override;
+    procedure Up(ASchema: TSchema); override;
+    procedure Down(ASchema: TSchema); override;
+  end;
+
+  TMigC = class(TMigration)
+    function Name: TCString; override;
+    procedure Up(ASchema: TSchema); override;
+    procedure Down(ASchema: TSchema); override;
+  end;
+
+  { creates a table, then fails: the table must not survive }
+  TMigBroken = class(TMigration)
+    function Name: TCString; override;
+    procedure Up(ASchema: TSchema); override;
+  end;
+
+  TMigNoDown = class(TMigration)
+    function Name: TCString; override;
+    procedure Up(ASchema: TSchema); override;
+  end;
+
+function TMigA.Name: TCString; begin Result := '2026_01_01_000001_make_mig_a'; end;
+procedure TMigA.Up(ASchema: TSchema);
+begin
+  ASchema.CreateTable('mig_a').Id.Str('name', 50).NotNull.Run;
+end;
+procedure TMigA.Down(ASchema: TSchema); begin ASchema.DropTable('mig_a'); end;
+
+function TMigB.Name: TCString; begin Result := '2026_01_01_000002_make_mig_b'; end;
+procedure TMigB.Up(ASchema: TSchema);
+begin
+  ASchema.CreateTable('mig_b').Id.Int('n').Run;
+end;
+procedure TMigB.Down(ASchema: TSchema); begin ASchema.DropTable('mig_b'); end;
+
+function TMigC.Name: TCString; begin Result := '2026_01_01_000003_make_mig_c'; end;
+procedure TMigC.Up(ASchema: TSchema);
+begin
+  ASchema.CreateTable('mig_c').Id.Run;
+end;
+procedure TMigC.Down(ASchema: TSchema); begin ASchema.DropTable('mig_c'); end;
+
+function TMigBroken.Name: TCString; begin Result := '2026_01_01_000002_broken'; end;
+procedure TMigBroken.Up(ASchema: TSchema);
+begin
+  ASchema.CreateTable('mig_broken').Id.Run;
+  ASchema.Execute('select * from this_table_does_not_exist');
+end;
+
+function TMigNoDown.Name: TCString; begin Result := '2026_01_01_000009_no_down'; end;
+procedure TMigNoDown.Up(ASchema: TSchema);
+begin
+  ASchema.CreateTable('mig_nodown').Id.Run;
+end;
+
+type
+  TMigBadName = class(TMigration)
+    function Name: TCString; override;
+    procedure Up(ASchema: TSchema); override;
+  end;
+
+function TMigBadName.Name: TCString; begin Result := 'not a valid name!'; end;
+procedure TMigBadName.Up(ASchema: TSchema); begin end;
+
+const
+  AllTables: array[0..6] of string = ('mig_a', 'mig_b', 'mig_c', 'mig_broken',
+    'mig_nodown', 'mig_types', HistoryTable);
+
+procedure TMigrationTests.Wipe;
+var
+  I: Integer;
+  S: TSchema;
+begin
+  S := TSchema.Create(FDb);
+  try
+    for I := 0 to High(AllTables) do
+      if S.HasTable(AllTables[I]) then S.DropTable(AllTables[I]);
+    if FDb.Dialect = dFirebird then
+      for I := 0 to High(AllTables) do
+        try
+          FDb.Execute('drop generator "GEN_' + UpperCase(AllTables[I]) + '_ID"', []);
+        except
+          on EDataError do ;
+        end;
+    S.DropTable('posts');
+  except
+    on EDataError do ;
+  end;
+  S.Free;
+end;
+
+procedure TMigrationTests.SetUp;
+begin
+  FDb := Connect;
+  Wipe;
+end;
+
+procedure TMigrationTests.TearDown;
+begin
+  if FDb <> nil then Wipe;
+  FDb := nil;
+end;
+
+function TMigrationTests.NewMigrator: TMigrator;
+begin
+  Result := TMigrator.Create(FDb);
+end;
+
+{ the names of those tables that exist, comma separated }
+function TMigrationTests.Tables(const ANames: array of string): string;
+var
+  I: Integer;
+  S: TSchema;
+begin
+  Result := '';
+  S := TSchema.Create(FDb);
+  try
+    for I := 0 to High(ANames) do
+      if S.HasTable(ANames[I]) then
+      begin
+        if Result <> '' then Result := Result + ',';
+        Result := Result + ANames[I];
+      end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TMigrationTests.SchemaTypesDefaultsAndKeys;
+var
+  S: TSchema;
+  Id1, Id2: Int64;
+  Row: TCastaliaRow;
+  Text: string;
+  When: TDateTime;
+begin
+  Text := 'Ol' + #$C3#$A1 + ' ' + #$E6#$97#$A5#$E6#$9C#$AC + ' text';
+  When := EncodeDate(2026, 12, 4) + EncodeTime(8, 15, 0, 0);
+  S := TSchema.Create(FDb);
+  try
+    S.CreateTable('mig_types').Id
+      .Str('title', 40).NotNull.Default('none')
+      .Text('body')
+      .Int('n').Default(7)
+      .BigInt('big')
+      .Float('price')
+      .Bool('flag').NotNull.Default(True)
+      .Date('day')
+      .Timestamp('made').NotNull.Run;
+    Id1 := Table(FDb, 'mig_types').Insert(['body', Text, 'made', When, 'price', 1.25,
+      'big', Int64(5000000000), 'day', EncodeDate(2026, 12, 4)]);
+    Id2 := Table(FDb, 'mig_types').Insert(['title', 'x', 'made', When]);
+    Check(Id1 > 0, 'the database numbers the rows');
+    Check(Id2 > Id1, 'and they increase');
+    Row := Table(FDb, 'mig_types').Where('id', Id1).First;
+    try
+      CheckEquals('none', Row.AsString('title'), 'string default');
+      CheckEquals(7, Row.AsInteger('n'), 'integer default');
+      Check(Row.AsBoolean('flag'), 'boolean default');
+      CheckEquals(Text, Row.AsString('body'), 'text round trip (UTF-8)');
+      CheckEquals(1.25, Row.AsFloat('price'), 0.0001);
+      CheckEquals(Int64(5000000000), Row.AsInteger('big'));
+      CheckEquals(When, Row.AsDateTime('made'), 1 / 86400);
+    finally
+      Row.Free;
+    end;
+    Check(S.HasTable('mig_types'));
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TMigrationTests.SchemaAlterIndexAndDrop;
+var
+  S: TSchema;
+  Raised: Boolean;
+  Row: TCastaliaRow;
+begin
+  S := TSchema.Create(FDb);
+  try
+    S.CreateTable('mig_types').Id.Str('code', 20).NotNull.Run;
+    S.AlterTable('mig_types').Int('views').Default(0).NotNull.Str('note', 30).Run;
+    S.CreateIndex('mig_types_code', 'mig_types', 'code', True);
+    Table(FDb, 'mig_types').InsertNoKey(['code', 'a']);
+    Row := Table(FDb, 'mig_types').First;
+    try
+      CheckEquals(0, Row.AsInteger('views'), 'added column took its default');
+      Check(Row.IsNull('note'));
+    finally
+      Row.Free;
+    end;
+    Raised := False;
+    try
+      Table(FDb, 'mig_types').InsertNoKey(['code', 'a']);
+    except
+      on EDataError do Raised := True;
+    end;
+    Check(Raised, 'the unique index rejects a duplicate');
+    S.DropIndex('mig_types_code');
+    Table(FDb, 'mig_types').InsertNoKey(['code', 'a']);      { allowed again }
+    S.DropTable('mig_types');
+    Check(not S.HasTable('mig_types'));
+    { the Firebird generator went with the table, so the same Id can be made again }
+    S.CreateTable('mig_types').Id.Int('n').Run;
+    CheckEquals(1, Table(FDb, 'mig_types').Insert(['n', 1]), 'numbering starts over');
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TMigrationTests.MigrateRunsPendingInNameOrderAndRecordsThem;
+var
+  M: TMigrator;
+  Log: TStringList;
+  Rows: TCastaliaRows;
+begin
+  Log := TStringList.Create;
+  M := NewMigrator;
+  try
+    M.Log := Log;
+    M.Add(TMigB.Create);                      { added out of order on purpose }
+    M.Add(TMigA.Create);
+    CheckEquals(2, M.PendingCount);
+    CheckEquals(2, M.Migrate);
+    CheckEquals(0, M.PendingCount);
+    CheckEquals('mig_a,mig_b', Tables(['mig_a', 'mig_b', 'mig_c']));
+    Check(Pos('make_mig_a', Log[0]) > 0, 'a runs first');
+    Check(Pos('make_mig_b', Log[1]) > 0, 'then b');
+    Rows := Table(FDb, HistoryTable).OrderBy('migration').Get;
+    try
+      CheckEquals(2, Rows.Count);
+      CheckEquals('2026_01_01_000001_make_mig_a', Rows.Row(0).AsString('migration'));
+      CheckEquals(1, Rows.Row(0).AsInteger('batch'));
+      CheckEquals(1, Rows.Row(1).AsInteger('batch'));
+    finally
+      Rows.Free;
+    end;
+  finally
+    M.Free;
+    Log.Free;
+  end;
+end;
+
+procedure TMigrationTests.MigrateTwiceChangesNothing;
+var
+  M: TMigrator;
+begin
+  M := NewMigrator;
+  try
+    M.Add(TMigA.Create);
+    CheckEquals(1, M.Migrate);
+    CheckEquals(0, M.Migrate);
+    CheckEquals(1, Table(FDb, HistoryTable).Count);
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TMigrationTests.NewMigrationsFormANewBatch;
+var
+  M: TMigrator;
+  Row: TCastaliaRow;
+begin
+  M := NewMigrator;
+  try
+    M.Add(TMigA.Create);
+    M.Migrate;
+  finally
+    M.Free;
+  end;
+  M := NewMigrator;                           { a later run of the app }
+  try
+    M.Add(TMigA.Create);
+    M.Add(TMigB.Create);
+    CheckEquals(1, M.Migrate);
+  finally
+    M.Free;
+  end;
+  Row := Table(FDb, HistoryTable).Where('migration', '2026_01_01_000002_make_mig_b').First;
+  try
+    CheckEquals(2, Row.AsInteger('batch'));
+  finally
+    Row.Free;
+  end;
+end;
+
+procedure TMigrationTests.RollbackUndoesOnlyTheLastBatch;
+var
+  M: TMigrator;
+begin
+  M := NewMigrator;
+  try
+    M.Add(TMigA.Create);
+    M.Migrate;                                { batch 1 }
+    M.Add(TMigB.Create);
+    M.Add(TMigC.Create);
+    M.Migrate;                                { batch 2: b and c }
+    CheckEquals(2, M.Rollback);
+    CheckEquals('mig_a', Tables(['mig_a', 'mig_b', 'mig_c']));
+    CheckEquals(1, Table(FDb, HistoryTable).Count);
+    CheckEquals(2, M.PendingCount, 'b and c are pending again');
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TMigrationTests.RollbackSeveralBatches;
+var
+  M: TMigrator;
+begin
+  M := NewMigrator;
+  try
+    M.Add(TMigA.Create);
+    M.Migrate;
+    M.Add(TMigB.Create);
+    M.Migrate;
+    M.Add(TMigC.Create);
+    M.Migrate;
+    CheckEquals(2, M.Rollback(2));
+    CheckEquals('mig_a', Tables(['mig_a', 'mig_b', 'mig_c']));
+    CheckEquals(1, M.Rollback(10), 'asking for more batches than exist is fine');
+    CheckEquals('', Tables(['mig_a', 'mig_b', 'mig_c']));
+    CheckEquals(0, M.Rollback, 'nothing left');
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TMigrationTests.FailureUndoesThatMigrationAndStops;
+var
+  M: TMigrator;
+  Msg: string;
+begin
+  M := NewMigrator;
+  try
+    M.Add(TMigA.Create);
+    M.Add(TMigBroken.Create);
+    M.Add(TMigC.Create);
+    Msg := '';
+    try
+      M.Migrate;
+      Fail('a failing migration must raise');
+    except
+      on E: EMigrationError do Msg := E.Message;
+    end;
+    Check(Pos('000002_broken', Msg) > 0, 'the message names the migration: ' + Msg);
+    CheckEquals('mig_a', Tables(['mig_a', 'mig_broken', 'mig_c']),
+      'the earlier one stays, the broken one left nothing, the later one never ran');
+    CheckEquals(1, Table(FDb, HistoryTable).Count);
+    CheckEquals(2, M.PendingCount);
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TMigrationTests.RollbackWithoutDownRaises;
+var
+  M: TMigrator;
+begin
+  M := NewMigrator;
+  try
+    M.Add(TMigNoDown.Create);
+    M.Migrate;
+    try
+      M.Rollback;
+      Fail('a migration without Down cannot be rolled back');
+    except
+      on EMigrationError do ;
+    end;
+    CheckEquals(1, Table(FDb, HistoryTable).Count, 'still recorded as applied');
+    CheckEquals('mig_nodown', Tables(['mig_nodown']));
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TMigrationTests.StatusListsAppliedPendingAndUnknown;
+var
+  M: TMigrator;
+  Out_: TStringList;
+begin
+  M := NewMigrator;
+  try
+    M.Add(TMigA.Create);
+    M.Add(TMigB.Create);
+    M.Migrate;
+  finally
+    M.Free;
+  end;
+  M := NewMigrator;                           { b is no longer registered, c is new }
+  Out_ := TStringList.Create;
+  try
+    M.Add(TMigA.Create);
+    M.Add(TMigC.Create);
+    M.Status(Out_);
+    CheckEquals(3, Out_.Count);
+    CheckEquals('[x] 2026_01_01_000001_make_mig_a (batch 1)', Out_[0]);
+    CheckEquals('[ ] 2026_01_01_000003_make_mig_c', Out_[1]);
+    Check(Pos('[?] 2026_01_01_000002_make_mig_b', Out_[2]) = 1, Out_[2]);
+    try
+      M.Rollback;
+      Fail('an unregistered applied migration cannot be rolled back');
+    except
+      on EMigrationError do ;
+    end;
+    CheckEquals('mig_a,mig_b', Tables(['mig_a', 'mig_b']), 'nothing was undone');
+  finally
+    Out_.Free;
+    M.Free;
+  end;
+end;
+
+procedure TMigrationTests.BadAndDuplicateNamesRaise;
+var
+  M: TMigrator;
+begin
+  M := NewMigrator;
+  try
+    M.Add(TMigA.Create);
+    try
+      M.Add(TMigA.Create);
+      Fail('duplicate name must raise');
+    except
+      on EMigrationError do ;
+    end;
+    try
+      M.Add(TMigBadName.Create);
+      Fail('a name with spaces must raise');
+    except
+      on EMigrationError do ;
+    end;
+    CheckEquals(1, M.PendingCount, 'only the good one is registered');
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TMigrationTests.BlogMigrationsWork;
+var
+  M: TMigrator;
+  A, B: Int64;
+begin
+  M := NewMigrator;
+  try
+    RegisterBlogMigrations(M);
+    CheckEquals(1, M.Migrate);
+    A := Table(FDb, 'posts').Insert(['slug', 'one', 'title', 'One', 'body', 'b',
+      'created_at', Now]);
+    B := Table(FDb, 'posts').Insert(['slug', 'two', 'title', 'Two', 'body', 'b',
+      'published', 0, 'created_at', Now]);
+    Check(B > A);
+    CheckEquals(1, Table(FDb, 'posts').Where('published', 1).Count, 'published defaults to 1');
+    try
+      Table(FDb, 'posts').InsertNoKey(['slug', 'one', 'title', 'dup', 'body', 'b',
+        'created_at', Now]);
+      Fail('slug is unique');
+    except
+      on EDataError do ;
+    end;
+    CheckEquals(1, M.Rollback);
+    CheckEquals('', Tables(['posts']));
+  finally
+    M.Free;
+  end;
+end;
+
+function TSqliteMigrationTests.Connect: IConnection;
+begin
+  Result := ConnectSQLite(':memory:', SqliteLibrary);
+end;
+
+function TFirebirdMigrationTests.Connect: IConnection;
 begin
   Result := ConnectFirebird(Env('CASTALIA_FB_HOST', 'localhost'),
     GetEnvironmentVariable('CASTALIA_FB_DB'), Env('CASTALIA_FB_USER', 'SYSDBA'),
@@ -439,8 +925,12 @@ end;
 
 initialization
   RegisterTest(TSqliteAdapterTests.Suite);
+  RegisterTest(TSqliteMigrationTests.Suite);
   RegisterTest(TZeosFactoryTests.Suite);
   if GetEnvironmentVariable('CASTALIA_FB_DB') <> '' then
-    RegisterTest(TFirebirdAdapterTests.Suite);
+    begin
+      RegisterTest(TFirebirdAdapterTests.Suite);
+      RegisterTest(TFirebirdMigrationTests.Suite);
+    end;
 
 end.

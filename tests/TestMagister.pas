@@ -37,6 +37,7 @@ type
     procedure ValidIdentifiers;
     procedure MiddlewareNames;
     procedure ModelNames;
+    procedure MigrationNames;
   end;
 
   TTestMagisterSource = class(TTestCase)
@@ -80,6 +81,9 @@ type
     procedure MakeModelWritesTheFile;
     procedure MakeModelDefaultsAndFlags;
     procedure MakeModelBadFieldsWriteNothing;
+    procedure MakeMigrationWritesTheFile;
+    procedure MakeMigrationRejectsBadInput;
+    procedure MigrateCommandsNeedAnApp;
   end;
 
   TTestRouteList = class(TTestCase)
@@ -195,6 +199,30 @@ begin
   except
     on E: EMagisterError do
       Check(Pos('middleware name', E.Message) > 0, E.Message);
+  end;
+end;
+
+procedure TTestMagisterNames.MigrationNames;
+begin
+  CheckEquals('CreatePostsTable', MigrationBaseName('create_posts_table'));
+  CheckEquals('CreatePostsTable', MigrationBaseName('CreatePostsTable'));
+  CheckEquals('CreatePostsTable', MigrationBaseName('TCreatePostsTableMigration'));
+  CheckEquals('AddViewsToPosts', MigrationBaseName('add_views_to_posts'));
+  CheckEquals('CreatePostsTableMigration', MigrationUnitName('CreatePostsTable'));
+  CheckEquals('TCreatePostsTable', MigrationClassName('CreatePostsTable'));
+  CheckEquals('create_posts_table', MigrationSnakeName('CreatePostsTable'));
+  CheckEquals('Migrator.Add(TCreatePostsTable.Create);', MigrationRegistration('CreatePostsTable'));
+  try
+    MigrationBaseName('9lives');
+    Fail('a leading digit must raise');
+  except
+    on EMagisterError do ;
+  end;
+  try
+    MigrationBaseName('a b');
+    Fail('a space must raise');
+  except
+    on EMagisterError do ;
   end;
 end;
 
@@ -615,6 +643,44 @@ begin
   Check(not FileExists(FDir + '\BadModel.pas'), 'nothing written');
   CheckEquals(1, Run('make:model ..\x ' + DirArg));
   Check(Pos('not a valid model name', FOut.Text) > 0, FOut.Text);
+end;
+
+procedure TTestMakeController.MakeMigrationWritesTheFile;
+var
+  Src: string;
+begin
+  CheckEquals(0, Run('make:migration create_posts_table ' + DirArg), FOut.Text);
+  Check(FileExists(FDir + '\CreatePostsTableMigration.pas'), 'file written');
+  Src := ReadFile('CreatePostsTableMigration.pas');
+  Check(Pos('unit CreatePostsTableMigration;', Src) > 0);
+  Check(Pos('TCreatePostsTable = class(TMigration)', Src) > 0);
+  Check(Pos('_create_posts_table''', Src) > 0, 'name ends with the snake case name');
+  Check(Pos('Result := ''20', Src) > 0, 'date stamp');
+  Check(Pos('Migrator.Add(TCreatePostsTable.Create);', FOut.Text) > 0, FOut.Text);
+  Check(Pos('magister migrate', FOut.Text) > 0, FOut.Text);
+  CheckEquals(1, Run('make:migration CreatePostsTable ' + DirArg), 'same unit name exists');
+  Check(Pos('already exists', FOut.Text) > 0, FOut.Text);
+  CheckEquals(0, Run('make:migration CreatePostsTable --force ' + DirArg), FOut.Text);
+end;
+
+procedure TTestMakeController.MakeMigrationRejectsBadInput;
+begin
+  CheckEquals(1, Run('make:migration ..\x ' + DirArg));
+  Check(Pos('not a valid migration name', FOut.Text) > 0, FOut.Text);
+  CheckEquals(2, Run('make:migration'), 'no name');
+  Check(Pos('migration name is required', FOut.Text) > 0, FOut.Text);
+  CheckEquals(2, Run('make:migration a --resource ' + DirArg));
+  CheckEquals(2, Run('make:migration a --fields=x ' + DirArg));
+end;
+
+procedure TTestMakeController.MigrateCommandsNeedAnApp;
+begin
+  CheckEquals(1, Run('migrate ' + FDir + '\nope.exe'));
+  Check(Pos('does not exist', FOut.Text) > 0, FOut.Text);
+  CheckEquals(2, Run('migrate --steps=2'), '--steps is for rollback only');
+  CheckEquals(2, Run('migrate:rollback --steps=0 x.exe'), 'steps must be positive');
+  CheckEquals(2, Run('migrate:status a.exe b.exe'), 'two apps');
+  Check(Pos('unexpected argument', FOut.Text) > 0, FOut.Text);
 end;
 
 { TTestRouteList }

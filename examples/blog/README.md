@@ -22,7 +22,7 @@ set CASTALIA_DB_LIBRARY=C:\path\to\sqlite3.dll     # a 32-bit sqlite3.dll
 build\CastaliaBlog.exe    # run from this directory; port 8082
 ```
 
-The first start creates the `posts` table (`BlogSchema`). The admin user is `admin`; set
+The table comes from migrations (`BlogMigrations`), applied at start (set `db.auto_migrate=false` or `CASTALIA_DB_AUTO_MIGRATE=false` to apply them yourself with `magister migrate` or `CastaliaBlog.exe -castalia-migrate`). The admin user is `admin`; set
 `CASTALIA_AUTH_PASSWORD`, otherwise a password is generated and printed. Set
 `CASTALIA_APP_KEY` to a long random string for anything but local play.
 
@@ -36,16 +36,16 @@ generator and trigger are created on first start.
 - `BlogController.pas`: `TBlogController` (public) and `TAdminController`; `RegisterBlogRoutes`.
 - `BlogView.pas`: the `IBlogView` service controllers get from `Req.Scope`.
 - `BlogAuth.pas`: sessions, CSRF, `/admin` guard, login and logout.
-- `BlogSchema.pas`: creates the table when missing (stand-in for migrations).
+- `BlogMigrations.pas`: the schema as migrations (`RegisterBlogMigrations`).
 - `BlogText.pas`: `Slugify` (folds accents: "Ação" gives "acao").
 - `views/`: layout, pages, admin pages.
 
-Tests: `tests/TestBlog.pas` (in `make test`, fake connection) and the schema test in
+Tests: `tests/TestBlog.pas` (in `make test`, fake connection) and the migration test in
 `tests/TestCastaliaDataAdapters.pas` (`make test-data`, real SQLite and Firebird).
 
 ## Known gaps (skeleton)
 
-- No migrations yet: `BlogSchema` only creates. No comments, tags or images.
+- No comments, tags or images.
 - Post text is plain text (shown with line breaks), at most 8000 characters on Firebird.
 - A page number past the last page shows an empty list instead of the last page.
 - Input that is not valid UTF-8 is stored as sent.

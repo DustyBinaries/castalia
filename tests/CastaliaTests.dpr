@@ -11,6 +11,7 @@ uses
   TestCastaliaStrings in 'TestCastaliaStrings.pas',
   TestCastaliaQuery in 'TestCastaliaQuery.pas',
   TestCastaliaDatabase in 'TestCastaliaDatabase.pas',
+  TestCastaliaSchema in 'TestCastaliaSchema.pas',
   TestBlog in 'TestBlog.pas',
   BlogText in '..\examples\blog\BlogText.pas',
   BlogView in '..\examples\blog\BlogView.pas',

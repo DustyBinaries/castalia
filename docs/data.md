@@ -1,6 +1,6 @@
 # Data layer (Phase 5)
 
-Status: **steps 1 to 3 built** (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, `CastaliaDataZeos`). Query tests in `tests/TestCastaliaQuery.pas` need no database; adapter tests in `tests/TestCastaliaDataAdapters.pas` run against SQLite and Firebird 2.5 (`make test-data`, below). Not built yet: models, migrations. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
+Status: **steps 1 to 4 built** (migrations: `CastaliaSchema`, `CastaliaMigrate`, Magister `make:migration`/`migrate*`) (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, `CastaliaDataZeos`). Query tests in `tests/TestCastaliaQuery.pas` need no database; adapter tests in `tests/TestCastaliaDataAdapters.pas` run against SQLite and Firebird 2.5 (`make test-data`, below). Not built yet: models, migrations. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
 
 ## Goals and non-goals
 
@@ -89,6 +89,34 @@ Rows := Table(Db, 'posts').Get;
 - v1 opens a new connection per request. A pool would be another `TConnectionFactory` behind the same registration; measure Firebird connect time before building it. Firebird connect cost is the thing to check.
 - Never keep a connection beyond the request. D7 gotcha: an interface returned by a function call whose result you ignore stays alive until the end of the procedure, so `Database(Req.Scope);` as a statement can delay closing; assign it to a variable.
 - SQLite `:memory:` is one private database per connection, so under this factory each request sees an empty database. Use a file for anything shared.
+
+## Schema and migrations (built: `CastaliaSchema`, `CastaliaMigrate`)
+
+`TSchema` writes portable DDL through a table builder (types: `Id`, `Str(n)`, `Text`, `Int`, `BigInt`, `Float`, `Bool`, `Date`, `Timestamp`; modifiers `NotNull`, `Unique`, `Default(value)`, `DefaultNow`), plus `AlterTable` (add columns), `DropTable`, `CreateIndex`/`DropIndex`, `HasTable` and `Execute` for anything else. `Id` is an auto-numbered integer key: SQLite `AUTOINCREMENT`, on Firebird 2.5 a generator `GEN_<TABLE>_<COLUMN>` and a trigger `<TABLE>_BI` (names are limited to 31 characters, `DropTable` drops the default generator). DDL cannot take parameters, so `Default` values are escaped into literals and names are validated like in the query builder. Not covered: dropping or changing columns, renames (SQLite 3.8 cannot; use `Execute`).
+
+A migration is a class compiled into the app (Delphi cannot load classes at run time):
+
+```pascal
+TCreatePosts = class(TMigration)
+  function Name: TCString; override;          // '2026_12_04_000001_create_posts_table'
+  procedure Up(ASchema: TSchema); override;
+  procedure Down(ASchema: TSchema); override;
+end;
+
+Migrator := TMigrator.Create(Db);              // Db: IConnection
+Migrator.Add(TCreatePosts.Create);             // owned; names must be unique, letters/digits/_
+Migrator.Migrate;                              // runs the pending ones as one batch
+Migrator.Rollback;                             // undoes the last batch (Rollback(N): N batches)
+Migrator.Status(Lines);                        // "[x] name (batch 1)" / "[ ] name" / "[?] unknown"
+```
+
+- **History:** the table `castalia_migrations` (`migration`, `batch`, `ran_at`) is created on first use. One `Migrate` call is one batch; `Rollback` runs `Down` newest first.
+- **Atomic per migration:** each runs in its own transaction with its history row; a failure rolls that one back, stops the run and raises `EMigrationError` naming it (earlier ones stay applied). A `Down` you did not write raises. Rolling back needs every applied migration's class to be registered, and checks that before undoing anything.
+- **Firebird:** objects created by DDL are usable only after the transaction commits, so do not create a table and fill it in the same migration. `Text` columns are `BLOB SUB_TYPE TEXT` there and read back as UTF-8 strings.
+- **Ordering:** pending migrations run in name order, even if a later one already ran.
+- **Command line:** the app calls `RunMigrationCommand(Migrator)` before `Start`; `-castalia-migrate`, `-castalia-migrate-rollback[=N]` and `-castalia-migrate-status` print the result and exit with 1 on error. `magister migrate`, `migrate:rollback --steps=N` and `migrate:status` run the app with those switches; `magister make:migration <name>` generates the class (`docs/magister.md`).
+- **Tests:** `TestCastaliaSchema` (SQL for both dialects, fake connection, in `make test`) and the migration tests in `TestCastaliaDataAdapters` (real SQLite and Firebird, `make test-data`).
+- **Not built:** seeders, savepoints, `migrate:fresh`/`reset`, a lock against two apps migrating at once.
 
 ## Query builder
 
