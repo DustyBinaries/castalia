@@ -46,6 +46,7 @@ type
     FHeaders, FQuery: TStringList;
     FScope: TCastaliaScope;
     FRequestId: TCString;
+    FIsSecure: Boolean;
     FUrls: TCastaliaUrlGenerator;
     FRouteName: TCString;
     FCookies: TStringList;
@@ -119,6 +120,9 @@ type
     { Set by TCastaliaApp.Handle: the client's X-Request-Id when it is short and plain,
       else a random one; also sent back as X-Request-Id and put in the logs. }
     property RequestId: TCString read FRequestId write FRequestId;
+    { True when the request came over TLS (set by TCastaliaApp when EnableTls was used;
+      behind a proxy that ends TLS it stays False: decide from your own header then). }
+    property IsSecure: Boolean read FIsSecure write FIsSecure;
     { Set by the router for the matched route; '' if the route is unnamed. }
     property RouteName: TCString read FRouteName write FRouteName;
     { Set by the router while dispatching; nil for bare test requests. }

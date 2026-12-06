@@ -23,6 +23,7 @@ actually built.
 | [Job queue](queue.md) | `CastaliaQueue`, `CastaliaQueueDb` | background jobs with retries and backoff, memory or database store, worker thread |
 | [Mail](mail.md) | `CastaliaMail`, `CastaliaMailSmtp` | messages, SMTP and memory mailers, queued mail |
 | [Logging](logging.md) | `CastaliaLog`, `TCastaliaApp` | levels, console/file/JSON sinks, request id, access log, graceful stop |
+| [HTTPS](tls.md) | `TCastaliaApp.EnableTls` | TLS through OpenSSL 1.0.x, HSTS, config keys, limits |
 | [Metrics](metrics.md) | `CastaliaMetrics`, `muses/metrics` | counters, gauges, histograms, Prometheus text, /metrics muse |
 | [Muses](muses.md) | `CastaliaMuse`, `magister muse:*` | compile-time plugins: IMuse, registry, install/remove/list, the Mailer muse |
 | [Service container](container.md) | `CastaliaContainer` | GUID-keyed dependency injection, lifetimes, scopes, providers |

@@ -87,7 +87,7 @@ Two tiers, shipped in this order:
 First-party muses make good dogfooding: Auth, Mailer, Admin scaffolding, OpenAPI generator.
 
 ## Phase 8: Production hardening
-- [ ] TLS, request limits, timeouts, graceful shutdown
+- [x] TLS, request limits, timeouts, graceful shutdown (`EnableTls` over OpenSSL 1.0.x with HSTS, `MaxBodyBytes`, `ReadTimeoutMs`, `MaxConnections`, draining `Stop`; `docs/tls.md`. TLS 1.3 and SNI need a proxy)
 - [x] Structured logging, health endpoint, metrics hooks (`CastaliaLog` levels and console/file/JSON sinks, request id and access log, `Health` 503 while draining, `CastaliaMetrics` plus the `muses/metrics` muse; `docs/logging.md`, `docs/metrics.md`). Graceful shutdown (`Stop` drains running requests) is done too; TLS, request limits and timeouts are partly there (`MaxBodyBytes`, `ReadTimeoutMs`), server TLS is not.
 - [ ] Windows Service and Linux (FPC/Delphi Linux) deployment notes
 - [ ] Load tests and profiling, memory-leak checks (FastMM in full-debug mode)

@@ -8,9 +8,12 @@ uses
   Classes, SysUtils, SyncObjs,
   IdCustomHTTPServer, IdHTTPServer, IdContext, IdHeaderList,
   CastaliaStrings, CastaliaContainer, CastaliaHttp, CastaliaRouter,
-  CastaliaGlassBead, CastaliaScheduler, CastaliaQueue, CastaliaLog, CastaliaMetrics;
+  CastaliaGlassBead, CastaliaScheduler, CastaliaQueue, CastaliaLog, CastaliaMetrics,
+  CastaliaConfig;
 
 type
+  ETlsError = class(Exception);
+
   { Runs after the handler, with the final response, before it is sent. }
   TCastaliaFinishProc = procedure(Req: TCastaliaRequest; Res: TCastaliaResponse) of object;
 
@@ -29,6 +32,9 @@ type
     FAccessLog: Boolean;
     FInFlight: Integer;
     FDraining: Boolean;
+    FSecure: Boolean;
+    FTlsPassword: string;
+    FHstsMaxAge: Integer;
     FShutdownTimeoutMs: Integer;
     FScheduler: IScheduler;
     FWorker: IJobWorker;
@@ -53,6 +59,9 @@ type
     procedure ServerCreatePostStream(AContext: TIdContext; AHeaders: TIdHeaderList;
       var VPostStream: TStream);
     procedure LogError(const ALine: TCString);
+    procedure TlsPassword(var APassword: string);
+    procedure ServerException(AContext: TIdContext; AException: Exception);
+    procedure ServerQuerySslPort(APort: Word; var VUseSSL: Boolean);
     procedure Dispatch(Req: TCastaliaRequest; Res: TCastaliaResponse);
     procedure Observe(Req: TCastaliaRequest; Res: TCastaliaResponse; ASeconds: Double);
     procedure RenderErrorPage(Req: TCastaliaRequest; Res: TCastaliaResponse);
@@ -68,6 +77,15 @@ type
       moves away), waits up to ShutdownTimeoutMs for requests that are running, then
       stops the worker, the scheduler and the server. Safe to call twice. }
     procedure Stop;
+    { Serves HTTPS (TLS 1.1 and 1.2) instead of HTTP on this port, through Indy's OpenSSL
+      handler. Call before Start. ACertFile is a PEM certificate (with its chain after
+      it), AKeyFile the PEM private key (the same file is fine); AKeyPassword opens an
+      encrypted key; ALibPath is the folder of the 32-bit OpenSSL 1.0.x DLLs
+      (libeay32.dll, ssleay32.dll) when they are not next to the program. Raises
+      ETlsError when a file or the DLLs are missing, so a typo does not start a plain
+      server by accident. See docs/tls.md. }
+    procedure EnableTls(const ACertFile, AKeyFile: string;
+      const AKeyPassword: string = ''; const ALibPath: string = '');
     { Registers a procedure to run after every request (the counterpart of
       Router.Use, which runs before): saving a session and writing its cookie, for
       example. Finishers run in REVERSE registration order, so the middleware added
@@ -151,6 +169,12 @@ type
     property Metrics: IMetrics read FMetrics write FMetrics;
     property InFlight: Integer read FInFlight;
     property Draining: Boolean read FDraining;
+    { True after EnableTls. }
+    property Secure: Boolean read FSecure;
+    { Seconds for a Strict-Transport-Security header on responses to TLS requests
+      (0 = none, the default). Browsers then refuse plain http for the host for that
+      long: turn it on once https works for good. }
+    property HstsMaxAge: Integer read FHstsMaxAge write FHstsMaxAge;
     property ShutdownTimeoutMs: Integer read FShutdownTimeoutMs write FShutdownTimeoutMs;
 
     { Optional. Start starts it once the server is listening; Stop stops it first and
@@ -164,10 +188,14 @@ type
     property Container: TCastaliaContainer read FContainer;
   end;
 
+{ Reads tls.cert (PEM; empty = no TLS, returns False), tls.key (default: the cert file),
+  tls.key_password, tls.ssl_lib_path and tls.hsts_max_age, and calls EnableTls. }
+function EnableTlsFromConfig(AApp: TCastaliaApp; AConfig: TCastaliaConfig): Boolean;
+
 implementation
 
 uses
-  Windows, CastaliaJson, CastaliaGzip, CastaliaCrypto;
+  Windows, IdSSLOpenSSL, IdSSLOpenSSLHeaders, CastaliaJson, CastaliaGzip, CastaliaCrypto;
 
 function CleanRequestId(const AValue: string): Boolean;
 var
@@ -215,6 +243,8 @@ begin
   FServer.OnHeadersAvailable := ServerHeadersAvailable;
   FServer.OnHeadersBlocked := ServerHeadersBlocked;
   FServer.OnCreatePostStream := ServerCreatePostStream;
+  FServer.OnException := ServerException;
+  FServer.OnQuerySSLPort := ServerQuerySslPort;
 end;
 
 function TCastaliaApp.GetKeepAlive: Boolean;
@@ -333,6 +363,57 @@ begin
     FServer.Active := False;
 end;
 
+procedure TCastaliaApp.TlsPassword(var APassword: string);
+begin
+  APassword := FTlsPassword;
+end;
+
+{ A client that gives up during the handshake, or speaks plain http to the TLS port, is
+  routine on the internet: debug level only. }
+procedure TCastaliaApp.ServerException(AContext: TIdContext; AException: Exception);
+begin
+  if FLogger <> nil then
+    FLogger.Debug('connection: ' + AException.ClassName + ': ' + AException.Message);
+end;
+
+{ Indy would only switch TLS on for port 443 by itself. }
+procedure TCastaliaApp.ServerQuerySslPort(APort: Word; var VUseSSL: Boolean);
+begin
+  VUseSSL := FSecure;
+end;
+
+procedure TCastaliaApp.EnableTls(const ACertFile, AKeyFile, AKeyPassword, ALibPath: string);
+var
+  IO: TIdServerIOHandlerSSLOpenSSL;
+begin
+  if FServer.Active then
+    raise ETlsError.Create('EnableTls must be called before Start');
+  if not FileExists(ACertFile) then
+    raise ETlsError.Create('TLS certificate not found: ' + ACertFile);
+  if not FileExists(AKeyFile) then
+    raise ETlsError.Create('TLS private key not found: ' + AKeyFile);
+  if ALibPath <> '' then IdOpenSSLSetLibPath(ALibPath);
+  if not LoadOpenSSLLibrary then
+    raise ETlsError.Create('TLS needs the OpenSSL 1.0.x DLLs (libeay32.dll, ssleay32.dll)' +
+      ' next to the program or in the library path');
+  FTlsPassword := AKeyPassword;
+  if FServer.IOHandler <> nil then
+  begin
+    FServer.IOHandler.Free;
+    FServer.IOHandler := nil;
+  end;
+  IO := TIdServerIOHandlerSSLOpenSSL.Create(FServer);
+  IO.SSLOptions.Method := sslvTLSv1_2;
+  IO.SSLOptions.SSLVersions := [sslvTLSv1_1, sslvTLSv1_2];
+  IO.SSLOptions.Mode := sslmServer;
+  IO.SSLOptions.CertFile := ACertFile;
+  IO.SSLOptions.KeyFile := AKeyFile;
+  IO.SSLOptions.VerifyMode := [];
+  IO.OnGetPassword := TlsPassword;
+  FServer.IOHandler := IO;
+  FSecure := True;
+end;
+
 procedure TCastaliaApp.AddFinisher(AFinisher: TCastaliaFinishProc);
 begin
   SetLength(FFinishers, Length(FFinishers) + 1);
@@ -382,6 +463,8 @@ begin
     Req.RequestId := Id;
     Dispatch(Req, Res);
     Res.SetHeader('X-Request-Id', Id);
+    if Req.IsSecure and (FHstsMaxAge > 0) then
+      Res.SetHeader('Strict-Transport-Security', 'max-age=' + IntToStr(FHstsMaxAge));
     QueryPerformanceCounter(T1);
     if Freq > 0 then Seconds := (T1 - T0) / Freq else Seconds := 0;
     if FMetrics <> nil then Observe(Req, Res, Seconds);
@@ -405,6 +488,7 @@ var
   Res: TCastaliaResponse;
 begin
   Req := TCastaliaRequest.Create(ARequestInfo);
+  Req.IsSecure := FSecure;
   Res := TCastaliaResponse.Create;
   try
     Handle(Req, Res);
@@ -569,6 +653,19 @@ begin
   end;
   Res.Json(200, '{"status":"ok","time":' +
     JsonStr(FormatDateTime('yyyy"-"mm"-"dd"T"hh":"nn":"ss', Now)) + '}');
+end;
+
+function EnableTlsFromConfig(AApp: TCastaliaApp; AConfig: TCastaliaConfig): Boolean;
+var
+  Cert, Key: string;
+begin
+  Cert := AConfig.Get('tls.cert', '');
+  Result := Cert <> '';
+  if not Result then Exit;
+  Key := AConfig.Get('tls.key', Cert);
+  AApp.EnableTls(Cert, Key, AConfig.Get('tls.key_password', ''),
+    AConfig.Get('tls.ssl_lib_path', ''));
+  AApp.HstsMaxAge := AConfig.GetInt('tls.hsts_max_age', 0);
 end;
 
 end.

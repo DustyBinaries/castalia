@@ -18,6 +18,7 @@ uses
   TestCastaliaMetrics in 'TestCastaliaMetrics.pas',
   TestCastaliaAppOps in 'TestCastaliaAppOps.pas',
   TestMetricsMuse in 'TestMetricsMuse.pas',
+  TestCastaliaTls in 'TestCastaliaTls.pas',
   TestCastaliaMuse in 'TestCastaliaMuse.pas',
   TestCastaliaMail in 'TestCastaliaMail.pas',
   TestCastaliaMailSmtp in 'TestCastaliaMailSmtp.pas',
