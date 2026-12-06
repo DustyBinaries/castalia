@@ -16,11 +16,16 @@ framework units) and builds with `make` in that folder (`build\Magister.exe`).
     magister migrate:status [app.exe]
     magister make:seeder <Name> [--dir=<folder>] [--force]
     magister db:seed [--class=Name] [app.exe]
+    magister make:muse <Name> [--force]
+    magister muse:install <folder> [--force]
+    magister muse:remove <name>
+    magister muse:list
+    magister muse:sync
     magister help
 
 Exit codes: 0 ok, 1 the command failed, 2 usage error.
 
-Planned (ROADMAP phase 4): `glassbead:compile`, `make:muse`. Only the commands above exist.
+Planned (ROADMAP phase 4): `glassbead:compile`. Only the commands above exist. The muse commands are in `muses.md`.
 
 ## new, build, serve
 

@@ -72,6 +72,25 @@ function SeederSource(const ABase: string): string;
 { The line to paste next to the other Seeds.Add calls. }
 function SeederRegistration(const ABase: string): string;
 
+{ Muses (CastaliaMuse, docs/muses.md). 'mailer', 'MailerMuse' and 'TMailerMuse' give the
+  base 'Mailer'; the unit is MailerMuse, the class TMailerMuse and the muse's own name
+  (what Requires lists, the folder under muses) the snake case 'mailer' ('BlogAdmin'
+  gives 'blog_admin'). }
+function MuseBaseName(const AInput: string): string;
+function MuseUnitName(const ABase: string): string;       { 'MailerMuse' }
+function MuseClassName(const ABase: string): string;      { 'TMailerMuse' }
+function MuseName(const ABase: string): string;           { 'mailer' }
+{ 1..50 ASCII letters, digits, '_' and '-' (the rule CastaliaMuse enforces). }
+function ValidMuseName(const AName: string): Boolean;
+{ A muse's unit skeleton and its muse.ini. Line breaks are CRLF. }
+function MuseSource(const ABase: string): string;
+function MuseManifestSource(const ABase: string): string;
+{ The generated muses\Muses.pas: LoadMuses(App, Config) adds one instance of each class
+  (AUnits and AClasses are parallel lists) to a registry and loads it. The registry lives
+  until the program ends because routes call methods of the muse objects. Empty lists
+  give a unit that loads nothing. Line breaks are CRLF. }
+function MusesUnitSource(AUnits, AClasses: TStrings): string;
+
 { Parses a field list such as 'name:string,age:int,active:bool' into AFields as
   PropertyName=DelphiType lines ('Name=TCString', 'Age=Integer', 'Active=Boolean').
   A field without a type is a string. Types: string/str/text, int/integer,
@@ -491,6 +510,184 @@ end;
 function SeederClassName(const ABase: string): string;
 begin
   Result := 'T' + ABase + SeederSuffix;
+end;
+
+function MuseBaseName(const AInput: string): string;
+begin
+  Result := BaseNameWithSuffix(AInput, 'Muse', 'muse');
+end;
+
+function MuseUnitName(const ABase: string): string;
+begin
+  Result := ABase + 'Muse';
+end;
+
+function MuseClassName(const ABase: string): string;
+begin
+  Result := 'T' + ABase + 'Muse';
+end;
+
+function MuseName(const ABase: string): string;
+begin
+  Result := MigrationSnakeName(ABase);
+end;
+
+function ValidMuseName(const AName: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := (Length(AName) >= 1) and (Length(AName) <= 50);
+  if not Result then Exit;
+  for I := 1 to Length(AName) do
+    if not (AName[I] in ['a'..'z', 'A'..'Z', '0'..'9', '_', '-']) then
+    begin
+      Result := False;
+      Exit;
+    end;
+end;
+
+function MuseManifestSource(const ABase: string): string;
+begin
+  Result :=
+    '; Read by `magister muse:install`, `muse:list` and when muses' + CRLF +
+    '; Muses.pas is written. Keep it next to the muse unit.' + CRLF +
+    '[muse]' + CRLF +
+    'name=' + MuseName(ABase) + CRLF +
+    'version=0.1.0' + CRLF +
+    'description=' + CRLF +
+    'unit=' + MuseUnitName(ABase) + CRLF +
+    'class=' + MuseClassName(ABase) + CRLF +
+    '; comma separated names of muses this one needs' + CRLF +
+    'requires=' + CRLF;
+end;
+
+function MusesUnitBody(AUnits, AClasses: TStrings): string; forward;
+
+function MuseSource(const ABase: string): string;
+var
+  U, C, N: string;
+begin
+  U := MuseUnitName(ABase);
+  C := MuseClassName(ABase);
+  N := MuseName(ABase);
+  Result :=
+    'unit ' + U + ';' + CRLF +
+    CRLF +
+    '{ The "' + N + '" muse. Register runs for every muse first, then Boot for every muse,' + CRLF +
+    '  so Boot can use what other muses registered. Keep what you need from the context' + CRLF +
+    '  (the app, a config value), not the context itself: it is freed after loading.' + CRLF +
+    '  Config keys of this muse start with "' + N + '.". }' + CRLF +
+    CRLF +
+    'interface' + CRLF +
+    CRLF +
+    'uses' + CRLF +
+    '  CastaliaStrings, CastaliaMuse;' + CRLF +
+    CRLF +
+    'type' + CRLF +
+    '  ' + C + ' = class(TCastaliaMuse)' + CRLF +
+    '  public' + CRLF +
+    '    function Name: TCString; override;' + CRLF +
+    '    procedure Register(AContext: TMuseContext); override;' + CRLF +
+    '    procedure Boot(AContext: TMuseContext); override;' + CRLF +
+    '  end;' + CRLF +
+    CRLF +
+    'implementation' + CRLF +
+    CRLF +
+    'function ' + C + '.Name: TCString;' + CRLF +
+    'begin' + CRLF +
+    '  Result := ''' + N + ''';' + CRLF +
+    'end;' + CRLF +
+    CRLF +
+    'procedure ' + C + '.Register(AContext: TMuseContext);' + CRLF +
+    'begin' + CRLF +
+    '  { AContext.App.Router.Get(''/' + N + ''', ...);' + CRLF +
+    '    AContext.App.Container.AddSingleton(...);' + CRLF +
+    '    AContext.Config.Get(''' + N + '.key'', ''default'') }' + CRLF +
+    'end;' + CRLF +
+    CRLF +
+    'procedure ' + C + '.Boot(AContext: TMuseContext);' + CRLF +
+    'begin' + CRLF +
+    'end;' + CRLF +
+    CRLF +
+    'end.' + CRLF;
+end;
+
+function MusesUnitSource(AUnits, AClasses: TStrings): string;
+var
+  Empty: TStringList;
+begin
+  if (AUnits = nil) or (AClasses = nil) then
+  begin
+    Empty := TStringList.Create;
+    try
+      Result := MusesUnitSource(Empty, Empty);
+    finally
+      Empty.Free;
+    end;
+    Exit;
+  end;
+  Result := MusesUnitBody(AUnits, AClasses);
+end;
+
+function MusesUnitBody(AUnits, AClasses: TStrings): string;
+var
+  I: Integer;
+begin
+  Result :=
+    'unit Muses;' + CRLF +
+    CRLF +
+    '{ Written by `magister muse:install`, `muse:remove`, `muse:sync` and `make:muse`: do' + CRLF +
+    '  not edit it. It lists the folders under muses that hold a muse.ini. Call' + CRLF +
+    '  LoadMuses once from the program, after your own routes and before App.Start. }' + CRLF +
+    CRLF +
+    'interface' + CRLF +
+    CRLF +
+    'uses' + CRLF +
+    '  CastaliaConfig, CastaliaApp, CastaliaMuse;' + CRLF +
+    CRLF +
+    '{ AConfig may be nil. Raises EMuseError when a muse is missing or fails. }' + CRLF +
+    'procedure LoadMuses(AApp: TCastaliaApp; AConfig: TCastaliaConfig);' + CRLF +
+    CRLF +
+    'implementation' + CRLF +
+    CRLF;
+  if AUnits.Count > 0 then
+  begin
+    Result := Result + 'uses' + CRLF;
+    for I := 0 to AUnits.Count - 1 do
+    begin
+      Result := Result + '  ' + AUnits[I];
+      if I < AUnits.Count - 1 then Result := Result + ',' else Result := Result + ';';
+      Result := Result + CRLF;
+    end;
+    Result := Result + CRLF;
+  end;
+  Result := Result +
+    'var' + CRLF +
+    '  Registry: TMuseRegistry;     { alive until the program ends: routes call muse methods }' + CRLF +
+    CRLF +
+    'procedure LoadMuses(AApp: TCastaliaApp; AConfig: TCastaliaConfig);' + CRLF +
+    'var' + CRLF +
+    '  Context: TMuseContext;' + CRLF +
+    'begin' + CRLF +
+    '  if Registry <> nil then raise EMuseError.Create(''LoadMuses was already called'');' + CRLF +
+    '  Registry := TMuseRegistry.Create;' + CRLF;
+  for I := 0 to AUnits.Count - 1 do
+    Result := Result + '  Registry.Add(' + AClasses[I] + '.Create);' + CRLF;
+  Result := Result +
+    '  Context := TMuseContext.Create(AApp, AConfig);' + CRLF +
+    '  try' + CRLF +
+    '    Registry.LoadAll(Context);' + CRLF +
+    '  finally' + CRLF +
+    '    Context.Free;' + CRLF +
+    '  end;' + CRLF +
+    'end;' + CRLF +
+    CRLF +
+    'initialization' + CRLF +
+    CRLF +
+    'finalization' + CRLF +
+    '  Registry.Free;' + CRLF +
+    CRLF +
+    'end.' + CRLF;
 end;
 
 function SeederRegistration(const ABase: string): string;

@@ -11,6 +11,10 @@ uses
 
 const
   ProjectFileName = 'magister.ini';
+  { muses live in <project>/muses/<name>/ (muse.ini + the unit); Muses.pas is generated }
+  MusesDir = 'muses';
+  MuseManifestName = 'muse.ini';
+  MusesUnitFileName = 'Muses.pas';
 
 { The application name from what the user typed: a plain identifier, first letter
   upper-cased ('blog' gives 'Blog'). Raises EMagisterError for anything that is not a
@@ -54,9 +58,9 @@ const
   CRLF = #13#10;
 
   { units the starter program uses: the program may not share their names }
-  UsedUnits: array[0..8] of string = ('sysutils', 'castaliastrings', 'castaliaconfig',
+  UsedUnits: array[0..9] of string = ('sysutils', 'castaliastrings', 'castaliaconfig',
     'castaliahttp', 'castaliarouter', 'castaliaapp', 'castaliaroutelist', 'classes',
-    'windows');
+    'windows', 'muses');
 
 function AppBaseName(const AInput: string): string;
 var
@@ -88,7 +92,8 @@ begin
     '    magister serve            build and run it (settings in ' + C + '.ini)' + CRLF +
     '    magister build            only compile' + CRLF +
     '    magister route:list       show the routes' + CRLF +
-    '    magister make:controller  add a controller }' + CRLF +
+    '    magister make:controller  add a controller' + CRLF +
+    '    magister make:muse        add a muse (a plugin, see muses/) }' + CRLF +
     CRLF +
     '{$APPTYPE CONSOLE}' + CRLF +
     CRLF +
@@ -99,7 +104,8 @@ begin
     '  CastaliaHttp,' + CRLF +
     '  CastaliaRouter,' + CRLF +
     '  CastaliaApp,' + CRLF +
-    '  CastaliaRouteList;' + CRLF +
+    '  CastaliaRouteList,' + CRLF +
+    '  Muses;                      { muses/Muses.pas is written by magister muse:* }' + CRLF +
     CRLF +
     'type' + CRLF +
     '  ' + Cls + ' = class' + CRLF +
@@ -139,6 +145,8 @@ begin
     '      App.Router.Get(''/'', Pages.Index);' + CRLF +
     '      App.Router.Get(''/hello/:name(alpha)'', Pages.Greet).Named(''hello'');' + CRLF +
     '      App.Router.Get(''/health'', App.Health);' + CRLF +
+    '      { installed muses add their services, routes and middleware }' + CRLF +
+    '      LoadMuses(App, Config);' + CRLF +
     '      { `magister route:list` runs the program with -castalia-routes }' + CRLF +
     '      if RunRouteListCommand(App.Router) then Exit;' + CRLF +
     '      App.Start;' + CRLF +

@@ -22,6 +22,7 @@ actually built.
 | [Cache, events, scheduler](services.md) | `CastaliaCache`, `CastaliaEvents`, `CastaliaScheduler` | memory cache with TTL and `Remember`, event dispatcher with listeners and `*`, in-process scheduler (every/hourly/daily) |
 | [Job queue](queue.md) | `CastaliaQueue`, `CastaliaQueueDb` | background jobs with retries and backoff, memory or database store, worker thread |
 | [Mail](mail.md) | `CastaliaMail`, `CastaliaMailSmtp` | messages, SMTP and memory mailers, queued mail |
+| [Muses](muses.md) | `CastaliaMuse`, `magister muse:*` | compile-time plugins: IMuse, registry, install/remove/list, the Mailer muse |
 | [Service container](container.md) | `CastaliaContainer` | GUID-keyed dependency injection, lifetimes, scopes, providers |
 
 ## Examples

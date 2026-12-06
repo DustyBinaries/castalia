@@ -111,6 +111,11 @@ begin
   AOut.Add('  make:model <Name> [options]       generate a model unit (--fields=name:string,age:int, --dir, --force)');
   AOut.Add('  make:migration <name> [options]   generate a migration unit (--dir, --force)');
   AOut.Add('  make:seeder <Name> [options]      generate a seeder unit (--dir, --force)');
+  AOut.Add('  make:muse <Name> [--force]        generate a muse under muses/ and update Muses.pas');
+  AOut.Add('  muse:install <folder> [--force]   copy a muse (folder with muse.ini) into muses/');
+  AOut.Add('  muse:remove <name>                delete a muse');
+  AOut.Add('  muse:list                         list the installed muses');
+  AOut.Add('  muse:sync                         rewrite muses/Muses.pas from muses/*/muse.ini');
   AOut.Add('  db:seed [--class=Name] [app.exe]  run the app''s seeders (all, or one)');
   AOut.Add('  migrate [app.exe]               apply pending migrations (the app runs them)');
   AOut.Add('  migrate:rollback [--steps=N] [app.exe]   undo the last N batches (default 1)');
@@ -452,7 +457,7 @@ var
   I, N: Integer;
   Name, Flag, Value, Parent, Src, App, Folder, Rel: string;
   Force: Boolean;
-  Names, Texts: array[0..3] of string;
+  Names, Texts: array[0..4] of string;
 begin
   Result := 2;
   Name := '';
@@ -512,9 +517,11 @@ begin
   Names[1] := LowerCase(App) + '.ini'; Texts[1] := ProjectConfigSource(App);
   Names[2] := ProjectFileName;     Texts[2] := ProjectFileSource(App, Rel);
   Names[3] := '.gitignore';        Texts[3] := GitIgnoreSource;
+  Names[4] := MusesDir + PathDelim + MusesUnitFileName;
+  Texts[4] := MusesUnitSource(nil, nil);
 
   if not Force then
-    for N := 0 to 3 do
+    for N := 0 to 4 do
       if FileExists(Folder + '\' + Names[N]) then
       begin
         AOut.Add('new: ' + Folder + '\' + Names[N] + ' already exists (use --force to overwrite).');
@@ -525,7 +532,8 @@ begin
     AOut.Add('new: cannot create ' + Folder);
     Exit;
   end;
-  for N := 0 to 3 do
+  ForceDirectories(Folder + PathDelim + MusesDir);
+  for N := 0 to 4 do
   begin
     WriteTextFile(Folder + '\' + Names[N], Texts[N]);
     AOut.Add('created ' + Folder + '\' + Names[N]);
@@ -580,6 +588,130 @@ begin
   Result := True;
 end;
 
+{ ---- muses: the folders under muses\ that hold a muse.ini --------------------------- }
+
+type
+  TMuseInfo = class
+  public
+    Name, Version, Description, UnitName, ClassName, Requires, Folder: string;
+  end;
+
+function MusesPath: string;
+begin
+  Result := ExpandFileName(MusesDir);
+end;
+
+{ Reads and checks Folder\muse.ini. ACheckFolder: the folder must be named after the muse
+  (it is for installed muses, not for a source folder about to be installed). }
+function ReadMuseManifest(const AFolder: string; ACheckFolder: Boolean): TMuseInfo;
+var
+  Ini: TIniFile;
+  Needs: TStringList;
+  I: Integer;
+  FileName, Folder: string;
+begin
+  Folder := ExcludeTrailingPathDelimiter(ExpandFileName(AFolder));
+  FileName := Folder + PathDelim + MuseManifestName;
+  if not FileExists(FileName) then
+    raise EMagisterError.Create(Folder + ' has no ' + MuseManifestName);
+  Result := TMuseInfo.Create;
+  try
+    Ini := TIniFile.Create(FileName);
+    try
+      Result.Name := Trim(Ini.ReadString('muse', 'name', ''));
+      Result.Version := Trim(Ini.ReadString('muse', 'version', ''));
+      Result.Description := Trim(Ini.ReadString('muse', 'description', ''));
+      Result.UnitName := Trim(Ini.ReadString('muse', 'unit', ''));
+      Result.ClassName := Trim(Ini.ReadString('muse', 'class', ''));
+      Result.Requires := StringReplace(Trim(Ini.ReadString('muse', 'requires', '')), ' ', '',
+        [rfReplaceAll]);
+    finally
+      Ini.Free;
+    end;
+    Result.Folder := Folder;
+    if not ValidMuseName(Result.Name) then
+      raise EMagisterError.Create(FileName + ': name= must be 1..50 letters, digits, _ and -');
+    if ACheckFolder and not SameText(ExtractFileName(Folder), Result.Name) then
+      raise EMagisterError.Create(FileName + ': the folder must be named after the muse (' +
+        Result.Name + ')');
+    if not IsValidIdentifier(Result.UnitName) then
+      raise EMagisterError.Create(FileName + ': unit= is not a valid unit name');
+    if not IsValidIdentifier(Result.ClassName) then
+      raise EMagisterError.Create(FileName + ': class= is not a valid class name');
+    if not FileExists(Folder + PathDelim + Result.UnitName + '.pas') then
+      raise EMagisterError.Create(Folder + ' has no ' + Result.UnitName + '.pas (unit= in ' +
+        MuseManifestName + ')');
+    Needs := TStringList.Create;
+    try
+      Needs.CommaText := Result.Requires;
+      for I := 0 to Needs.Count - 1 do
+        if (Needs[I] <> '') and not ValidMuseName(Needs[I]) then
+          raise EMagisterError.Create(FileName + ': requires= holds a bad muse name "' +
+            Needs[I] + '"');
+    finally
+      Needs.Free;
+    end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function CompareMuses(A, B: Pointer): Integer;
+begin
+  Result := CompareText(TMuseInfo(A).Name, TMuseInfo(B).Name);
+end;
+
+{ Every muse folder under muses, sorted by name. AList owns the infos. Raises
+  EMagisterError for a folder with a broken manifest. }
+procedure ScanMuses(AList: TList);
+var
+  SR: TSearchRec;
+  Root: string;
+begin
+  Root := MusesPath;
+  if FindFirst(Root + PathDelim + '*', faDirectory, SR) = 0 then
+  try
+    repeat
+      if ((SR.Attr and faDirectory) <> 0) and (SR.Name <> '.') and (SR.Name <> '..') and
+         FileExists(Root + PathDelim + SR.Name + PathDelim + MuseManifestName) then
+        AList.Add(ReadMuseManifest(Root + PathDelim + SR.Name, True));
+    until FindNext(SR) <> 0;
+  finally
+    SysUtils.FindClose(SR);
+  end;
+  AList.Sort(CompareMuses);
+end;
+
+procedure FreeMuseList(AList: TList);
+var
+  I: Integer;
+begin
+  for I := 0 to AList.Count - 1 do TMuseInfo(AList[I]).Free;
+  AList.Free;
+end;
+
+{ Unit search path entries for the muses: the folder with Muses.pas and each muse folder. }
+function MuseUnitPaths: string;
+var
+  SR: TSearchRec;
+  Root: string;
+begin
+  Result := '';
+  Root := MusesPath;
+  if not DirectoryExists(Root) then Exit;
+  Result := Root;
+  if FindFirst(Root + PathDelim + '*', faDirectory, SR) = 0 then
+  try
+    repeat
+      if ((SR.Attr and faDirectory) <> 0) and (SR.Name <> '.') and (SR.Name <> '..') then
+        Result := Result + ';' + Root + PathDelim + SR.Name;
+    until FindNext(SR) <> 0;
+  finally
+    SysUtils.FindClose(SR);
+  end;
+end;
+
 { The --dcc option shared by build and serve. }
 function TakeBuildOption(const AFlag, AValue: string; var ADcc: string): Boolean;
 begin
@@ -620,8 +752,10 @@ begin
     Exit;
   end;
   if Info.ExtraUnits <> '' then S.UnitPaths := S.UnitPaths + ';' + Info.ExtraUnits;
+  if MuseUnitPaths <> '' then S.UnitPaths := S.UnitPaths + ';' + MuseUnitPaths;
   if DefaultUnitPaths <> '' then S.UnitPaths := S.UnitPaths + ';' + DefaultUnitPaths;
-  S.IncludePaths := DefaultIncludePaths;
+  S.IncludePaths := ExpandFileName(Info.CastaliaDir);   // muses may include Castalia.inc
+  if DefaultIncludePaths <> '' then S.IncludePaths := S.IncludePaths + ';' + DefaultIncludePaths;
   if Info.ExtraInclude <> '' then
   begin
     if S.IncludePaths <> '' then S.IncludePaths := S.IncludePaths + ';';
@@ -967,6 +1101,411 @@ begin
   Result := RunAppSwitch('db:seed', 'castalia-seed', '--class', AArgs, AOut);
 end;
 
+{ ---- muse commands ------------------------------------------------------------------ }
+
+{ Rewrites muses/Muses.pas from the folders now under muses; returns them (caller frees). }
+function WriteMusesUnit(AOut: TStrings): TList;
+var
+  Units, Classes: TStringList;
+  I: Integer;
+  Info: TMuseInfo;
+begin
+  Result := TList.Create;
+  try
+    ScanMuses(Result);
+    Units := TStringList.Create;
+    Classes := TStringList.Create;
+    try
+      for I := 0 to Result.Count - 1 do
+      begin
+        Info := TMuseInfo(Result[I]);
+        Units.Add(Info.UnitName);
+        Classes.Add(Info.ClassName);
+      end;
+      ForceDirectories(MusesPath);
+      WriteTextFile(MusesPath + PathDelim + MusesUnitFileName, MusesUnitSource(Units, Classes));
+    finally
+      Classes.Free;
+      Units.Free;
+    end;
+    if Result.Count = 1 then
+      AOut.Add('wrote ' + MusesDir + PathDelim + MusesUnitFileName + ' (1 muse)')
+    else
+      AOut.Add('wrote ' + MusesDir + PathDelim + MusesUnitFileName + ' (' +
+        IntToStr(Result.Count) + ' muses)');
+  except
+    FreeMuseList(Result);
+    raise;
+  end;
+end;
+
+{ Tells the user what the program needs once, when it does not call LoadMuses yet. }
+procedure HintLoadMuses(const AApp: string; AOut: TStrings);
+var
+  L: TStringList;
+  FileName: string;
+begin
+  FileName := ExpandFileName(AApp + '.dpr');
+  if not FileExists(FileName) then Exit;
+  L := TStringList.Create;
+  try
+    L.LoadFromFile(FileName);
+    if Pos('LoadMuses(', L.Text) = 0 then
+    begin
+      AOut.Add('');
+      AOut.Add(AApp + '.dpr does not load muses yet: add Muses to its uses clause and call');
+      AOut.Add('  LoadMuses(App, Config);');
+      AOut.Add('after your routes and before App.Start (before RunRouteListCommand too).');
+    end;
+  finally
+    L.Free;
+  end;
+end;
+
+procedure DeleteTree(const ADir: string);
+var
+  SR: TSearchRec;
+  Dir: string;
+begin
+  Dir := IncludeTrailingPathDelimiter(ADir);
+  if FindFirst(Dir + '*', faAnyFile, SR) = 0 then
+  try
+    repeat
+      if (SR.Name = '.') or (SR.Name = '..') then Continue;
+      if (SR.Attr and faDirectory) <> 0 then
+        DeleteTree(Dir + SR.Name)
+      else
+      begin
+        SysUtils.FileSetAttr(Dir + SR.Name, 0);
+        SysUtils.DeleteFile(Dir + SR.Name);
+      end;
+    until FindNext(SR) <> 0;
+  finally
+    SysUtils.FindClose(SR);
+  end;
+  RemoveDir(ExcludeTrailingPathDelimiter(ADir));
+end;
+
+{ Copies a folder (files and sub folders, not names that start with a dot). }
+procedure CopyTree(const ASrc, ADst: string);
+var
+  SR: TSearchRec;
+  S, D: string;
+begin
+  S := IncludeTrailingPathDelimiter(ASrc);
+  D := IncludeTrailingPathDelimiter(ADst);
+  if not ForceDirectories(D) then raise EMagisterError.Create('cannot create ' + D);
+  if FindFirst(S + '*', faAnyFile, SR) = 0 then
+  try
+    repeat
+      if SR.Name[1] = '.' then Continue;
+      if (SR.Attr and faDirectory) <> 0 then
+        CopyTree(S + SR.Name, D + SR.Name)
+      else if not Windows.CopyFile(PChar(S + SR.Name), PChar(D + SR.Name), False) then
+        raise EMagisterError.Create('cannot copy ' + S + SR.Name + ': ' +
+          SysErrorMessage(GetLastError));
+    until FindNext(SR) <> 0;
+  finally
+    SysUtils.FindClose(SR);
+  end;
+end;
+
+function CmdMuseSync(AArgs, AOut: TStrings): Integer;
+var
+  Info: TProjectInfo;
+  List: TList;
+begin
+  Result := 2;
+  if AArgs.Count > 0 then
+  begin
+    AOut.Add('muse:sync: unexpected argument "' + AArgs[0] + '"');
+    Exit;
+  end;
+  Result := 1;
+  if not ReadProject('muse:sync', AOut, Info) then Exit;
+  try
+    List := WriteMusesUnit(AOut);
+    FreeMuseList(List);
+    HintLoadMuses(Info.App, AOut);
+    Result := 0;
+  except
+    on E: EMagisterError do AOut.Add('muse:sync: ' + E.Message);
+  end;
+end;
+
+{ Muses that AMuse requires and that are not in AList. }
+function MissingRequirements(AList: TList; AMuse: TMuseInfo): string;
+var
+  Needs: TStringList;
+  I, J: Integer;
+  Found: Boolean;
+begin
+  Result := '';
+  Needs := TStringList.Create;
+  try
+    Needs.CommaText := AMuse.Requires;
+    for I := 0 to Needs.Count - 1 do
+    begin
+      if Needs[I] = '' then Continue;
+      Found := False;
+      for J := 0 to AList.Count - 1 do
+        if SameText(TMuseInfo(AList[J]).Name, Needs[I]) then Found := True;
+      if not Found then
+      begin
+        if Result <> '' then Result := Result + ', ';
+        Result := Result + Needs[I];
+      end;
+    end;
+  finally
+    Needs.Free;
+  end;
+end;
+
+function CmdMuseList(AArgs, AOut: TStrings): Integer;
+var
+  Info: TProjectInfo;
+  List: TList;
+  I: Integer;
+  M: TMuseInfo;
+  Line, Missing: string;
+begin
+  Result := 2;
+  if AArgs.Count > 0 then
+  begin
+    AOut.Add('muse:list: unexpected argument "' + AArgs[0] + '"');
+    Exit;
+  end;
+  Result := 1;
+  if not ReadProject('muse:list', AOut, Info) then Exit;
+  List := TList.Create;
+  try
+    try
+      ScanMuses(List);
+    except
+      on E: EMagisterError do
+      begin
+        AOut.Add('muse:list: ' + E.Message);
+        Exit;
+      end;
+    end;
+    if List.Count = 0 then
+      AOut.Add('No muses installed (' + MusesDir + PathDelim + '). See make:muse and muse:install.')
+    else
+      for I := 0 to List.Count - 1 do
+      begin
+        M := TMuseInfo(List[I]);
+        Line := M.Name;
+        if M.Version <> '' then Line := Line + ' ' + M.Version;
+        if M.Description <> '' then Line := Line + '  ' + M.Description;
+        Missing := MissingRequirements(List, M);
+        if Missing <> '' then Line := Line + '  [MISSING: ' + Missing + ']'
+        else if M.Requires <> '' then Line := Line + '  [requires ' + M.Requires + ']';
+        AOut.Add(Line);
+      end;
+    Result := 0;
+  finally
+    FreeMuseList(List);
+  end;
+end;
+
+{ muse:install <folder> [--force]: copies a muse folder (with muse.ini) into muses and
+  rewrites Muses.pas. }
+function CmdMuseInstall(AArgs, AOut: TStrings): Integer;
+var
+  I: Integer;
+  Flag, Value, Src, Dst: string;
+  Force: Boolean;
+  Info: TProjectInfo;
+  M: TMuseInfo;
+  List: TList;
+begin
+  Result := 2;
+  Src := '';
+  Force := False;
+  for I := 0 to AArgs.Count - 1 do
+    if SplitFlag(AArgs[I], Flag, Value) then
+    begin
+      if (Flag = '--force') and (Value = '') then Force := True
+      else
+      begin
+        AOut.Add('muse:install: unknown or incomplete option "' + AArgs[I] + '"');
+        Exit;
+      end;
+    end
+    else if Src = '' then Src := AArgs[I]
+    else
+    begin
+      AOut.Add('muse:install: unexpected argument "' + AArgs[I] + '"');
+      Exit;
+    end;
+  if Src = '' then
+  begin
+    AOut.Add('Usage: magister muse:install <folder with muse.ini> [--force]');
+    Exit;
+  end;
+  Result := 1;
+  if not ReadProject('muse:install', AOut, Info) then Exit;
+  try
+    M := ReadMuseManifest(Src, False);
+    try
+      Dst := MusesPath + PathDelim + M.Name;
+      if SameText(ExcludeTrailingPathDelimiter(M.Folder), Dst) then
+      begin
+        AOut.Add('muse:install: ' + M.Name + ' is already in ' + MusesDir + PathDelim +
+          ' (use muse:sync to refresh Muses.pas)');
+        Exit;
+      end;
+      if DirectoryExists(Dst) then
+      begin
+        if not Force then
+        begin
+          AOut.Add('muse:install: ' + Dst + ' already exists (use --force to replace it).');
+          Exit;
+        end;
+        DeleteTree(Dst);
+      end;
+      CopyTree(M.Folder, Dst);
+      AOut.Add('installed ' + M.Name + ' ' + M.Version + ' into ' + MusesDir + PathDelim + M.Name);
+    finally
+      M.Free;
+    end;
+    List := WriteMusesUnit(AOut);
+    FreeMuseList(List);
+    HintLoadMuses(Info.App, AOut);
+    Result := 0;
+  except
+    on E: EMagisterError do AOut.Add('muse:install: ' + E.Message);
+  end;
+end;
+
+{ muse:remove <name>: deletes muses/<name> and rewrites Muses.pas. }
+function CmdMuseRemove(AArgs, AOut: TStrings): Integer;
+var
+  Info: TProjectInfo;
+  List: TList;
+  I: Integer;
+  Name, Dst, Users: string;
+  Needs: TStringList;
+  J: Integer;
+begin
+  Result := 2;
+  if AArgs.Count <> 1 then
+  begin
+    AOut.Add('Usage: magister muse:remove <name>');
+    Exit;
+  end;
+  Name := AArgs[0];
+  if not ValidMuseName(Name) then
+  begin
+    AOut.Add('muse:remove: "' + Name + '" is not a muse name');
+    Exit;
+  end;
+  Result := 1;
+  if not ReadProject('muse:remove', AOut, Info) then Exit;
+  Dst := MusesPath + PathDelim + Name;
+  if not FileExists(Dst + PathDelim + MuseManifestName) then
+  begin
+    AOut.Add('muse:remove: no muse named ' + Name + ' is installed.');
+    Exit;
+  end;
+  try
+    { warn about muses that need it }
+    Users := '';
+    List := TList.Create;
+    Needs := TStringList.Create;
+    try
+      ScanMuses(List);
+      for I := 0 to List.Count - 1 do
+      begin
+        if SameText(TMuseInfo(List[I]).Name, Name) then Continue;
+        Needs.CommaText := TMuseInfo(List[I]).Requires;
+        for J := 0 to Needs.Count - 1 do
+          if SameText(Needs[J], Name) then
+          begin
+            if Users <> '' then Users := Users + ', ';
+            Users := Users + TMuseInfo(List[I]).Name;
+          end;
+      end;
+    finally
+      Needs.Free;
+      FreeMuseList(List);
+    end;
+    DeleteTree(Dst);
+    AOut.Add('removed ' + Name);
+    List := WriteMusesUnit(AOut);
+    FreeMuseList(List);
+    if Users <> '' then
+      AOut.Add('Warning: ' + Users + ' still requires ' + Name + ' and will fail to load.');
+    Result := 0;
+  except
+    on E: EMagisterError do AOut.Add('muse:remove: ' + E.Message);
+  end;
+end;
+
+{ make:muse <Name> [--force]: muses/<name>/muse.ini and <Name>Muse.pas, then Muses.pas. }
+function CmdMakeMuse(AArgs, AOut: TStrings): Integer;
+var
+  I: Integer;
+  Flag, Value, Name, Base, Dir: string;
+  Force: Boolean;
+  Info: TProjectInfo;
+  List: TList;
+begin
+  Result := 2;
+  Name := '';
+  Force := False;
+  for I := 0 to AArgs.Count - 1 do
+    if SplitFlag(AArgs[I], Flag, Value) then
+    begin
+      if (Flag = '--force') and (Value = '') then Force := True
+      else
+      begin
+        AOut.Add('make:muse: unknown or incomplete option "' + AArgs[I] + '"');
+        Exit;
+      end;
+    end
+    else if Name = '' then Name := AArgs[I]
+    else
+    begin
+      AOut.Add('make:muse: unexpected argument "' + AArgs[I] + '"');
+      Exit;
+    end;
+  if Name = '' then
+  begin
+    AOut.Add('make:muse: a muse name is required, e.g. magister make:muse Mailer');
+    Exit;
+  end;
+  Result := 1;
+  try
+    Base := MuseBaseName(Name);
+    if not ValidMuseName(MuseName(Base)) then
+      raise EMagisterError.Create('"' + Name + '" gives the muse name "' + MuseName(Base) +
+        '", which is too long (50 characters at most)');
+    if not ReadProject('make:muse', AOut, Info) then Exit;
+    Dir := MusesPath + PathDelim + MuseName(Base);
+    if FileExists(Dir + PathDelim + MuseManifestName) and not Force then
+    begin
+      AOut.Add('make:muse: ' + Dir + ' already exists (use --force to overwrite its files).');
+      Exit;
+    end;
+    if not ForceDirectories(Dir) then
+    begin
+      AOut.Add('make:muse: cannot create ' + Dir);
+      Exit;
+    end;
+    WriteTextFile(Dir + PathDelim + MuseManifestName, MuseManifestSource(Base));
+    WriteTextFile(Dir + PathDelim + MuseUnitName(Base) + '.pas', MuseSource(Base));
+    AOut.Add('created ' + Dir + PathDelim + MuseManifestName);
+    AOut.Add('created ' + Dir + PathDelim + MuseUnitName(Base) + '.pas');
+    List := WriteMusesUnit(AOut);
+    FreeMuseList(List);
+    HintLoadMuses(Info.App, AOut);
+    Result := 0;
+  except
+    on E: EMagisterError do AOut.Add('make:muse: ' + E.Message);
+  end;
+end;
+
 function RunCommand(AArgs, AOut: TStrings): Integer;
 var
   Cmd: string;
@@ -996,6 +1535,11 @@ begin
     else if Cmd = 'make:seeder' then Result := CmdMakeSeeder(Rest, AOut)
     else if Cmd = 'db:seed' then Result := CmdDbSeed(Rest, AOut)
     else if Cmd = 'route:list' then Result := CmdRouteList(Rest, AOut)
+    else if Cmd = 'make:muse' then Result := CmdMakeMuse(Rest, AOut)
+    else if Cmd = 'muse:install' then Result := CmdMuseInstall(Rest, AOut)
+    else if Cmd = 'muse:remove' then Result := CmdMuseRemove(Rest, AOut)
+    else if Cmd = 'muse:list' then Result := CmdMuseList(Rest, AOut)
+    else if Cmd = 'muse:sync' then Result := CmdMuseSync(Rest, AOut)
     else
     begin
       AOut.Add('Unknown command "' + AArgs[0] + '".');

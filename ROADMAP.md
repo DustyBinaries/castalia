@@ -60,7 +60,7 @@
 - [x] Console tool that works without a particular IDE version installed (RTL only, `magister/`)
 - [x] `magister new <app>` scaffolds `.dpr`, `<app>.ini`, `magister.ini`, `.gitignore` (no `.dof/.cfg`/`.dproj` yet: the compiler gets its search paths from `magister build`, an IDE needs them set by hand)
 - [x] `magister serve` (build and run) and `magister build` (done: finds Delphi 7's `dcc32` in the registry, `--dcc` names another; `docs/magister.md`)
-- [ ] Generators: `make:controller`, `make:middleware`, `make:model` and `make:migration` (done, `docs/magister.md`), `make:muse`
+- [x] Generators: `make:controller`, `make:middleware`, `make:model`, `make:migration`, `make:seeder` and `make:muse` (`docs/magister.md`, `docs/muses.md`)
 - [ ] `route:list` (done: the app prints its table via `RunRouteListCommand`, Magister runs it), `migrate`, `migrate:rollback` and `migrate:status` (done: Magister runs the app with `-castalia-migrate*`, the app calls `RunMigrationCommand`), `glassbead:compile`
 - [x] **Exit:** a new project goes from zero to running with three commands (`magister new Shop`, `cd Shop`, `magister serve`, on Delphi 7)
 
@@ -76,12 +76,12 @@
 - [x] Sessions (memory/file stores done, DB store arrives with the data layer), cookies with signing; see `docs/sessions.md`
 - [x] Validation (rule strings like `required|email|min:3`, error bags; see `docs/validation.md`)
 - [x] Authentication and CSRF protection (password hashing, login/logout, path guard, login throttle, CSRF tokens; see `docs/auth.md`)
-- [ ] Cache interface, events/listeners and scheduler (done: `CastaliaCache` memory cache with TTL, `CastaliaEvents`, `CastaliaScheduler` with every/hourly/daily tasks, no cron strings; `docs/services.md`), mail (done: `CastaliaMail`, `CastaliaMailSmtp` over `TIdSMTP`, STARTTLS and implicit TLS with certificate checks through OpenSSL 1.0.x; `docs/mail.md`), simple job queue (done: `CastaliaQueue` memory store and worker with retries, `CastaliaQueueDb` table store; `docs/queue.md`)
+- [x] Cache interface, events/listeners and scheduler (done: `CastaliaCache` memory cache with TTL, `CastaliaEvents`, `CastaliaScheduler` with every/hourly/daily tasks, no cron strings; `docs/services.md`), mail (done: `CastaliaMail`, `CastaliaMailSmtp` over `TIdSMTP`, STARTTLS and implicit TLS with certificate checks through OpenSSL 1.0.x; `docs/mail.md`), simple job queue (done: `CastaliaQueue` memory store and worker with retries, `CastaliaQueueDb` table store; `docs/queue.md`)
 - [x] **Exit:** a login-protected CRUD app with forms works without extra libraries (`examples/todo-app`)
 
 ## Phase 7: Muses (plugins)
 Two tiers, shipped in this order:
-- [ ] **Compile-time muses (primary):** a muse is a unit implementing `IMuse` (register services, routes, directives, commands). Each muse has a manifest, `magister muse:install` regenerates a registry unit, and everything links statically. This is the most reliable approach across Delphi versions.
+- [x] **Compile-time muses (primary; done except directives and commands, which come when a muse needs them; `CastaliaMuse`, `magister muse:*`, first muse `muses/mailer`, `docs/muses.md`):** a muse is a unit implementing `IMuse` (register services, routes, directives, commands). Each muse has a manifest, `magister muse:install` regenerates a registry unit, and everything links statically. This is the most reliable approach across Delphi versions.
 - [ ] **Runtime muses (optional, later):** DLLs with a pure-interface ABI (not BPLs, which are tied to an exact compiler version) for hot-pluggable extensions.
 
 First-party muses make good dogfooding: Auth, Mailer, Admin scaffolding, OpenAPI generator.

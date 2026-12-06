@@ -48,6 +48,9 @@ type
     procedure EveryActionHasABody;
     procedure RegistrationLines;
     procedure MiddlewareSourceShape;
+    procedure MuseNames;
+    procedure MuseSkeletonAndManifest;
+    procedure MusesUnitListsTheMuses;
     procedure ModelSourceFromFields;
     procedure ModelSourceDefaultsToId;
     procedure ModelSourceOnlyUsesStringsUnitWhenNeeded;
@@ -97,6 +100,8 @@ type
     function Run(const AArgs: string): Integer;
     function Src: string;
     function ReadFile(const AName: string): string;
+    procedure NewProject;
+    procedure MakeSourceMuse(const AFolder, AName, AClass, ARequires: string);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -113,6 +118,16 @@ type
     procedure BuildAndServeBadOptions;
     procedure ServeWithoutBuildNeedsTheExe;
     procedure ScaffoldedProjectBuilds;
+    procedure NewScaffoldsTheMusesUnit;
+    procedure MakeMuseWritesFilesAndTheRegistryUnit;
+    procedure MakeMuseRefusesOverwriteAndBadNames;
+    procedure MuseListShowsVersionsAndMissingRequirements;
+    procedure MuseInstallCopiesAFolder;
+    procedure MuseInstallRejectsBrokenManifests;
+    procedure MuseRemoveDeletesAndWarns;
+    procedure MuseCommandsNeedAProject;
+    procedure ProgramWithoutLoadMusesGetsAHint;
+    procedure ProjectWithMusesBuilds;
   end;
 
   TTestRouteList = class(TTestCase)
@@ -281,6 +296,73 @@ begin
 end;
 
 { TTestMagisterSource }
+
+procedure TTestMagisterSource.MuseNames;
+begin
+  CheckEquals('Mailer', MuseBaseName('mailer'));
+  CheckEquals('Mailer', MuseBaseName('MailerMuse'));
+  CheckEquals('Mailer', MuseBaseName('TMailerMuse'));
+  CheckEquals('BlogAdmin', MuseBaseName('blogAdmin'));
+  CheckEquals('MailerMuse', MuseUnitName('Mailer'));
+  CheckEquals('TMailerMuse', MuseClassName('Mailer'));
+  CheckEquals('mailer', MuseName('Mailer'));
+  CheckEquals('blog_admin', MuseName('BlogAdmin'));
+  Check(ValidMuseName('a-b_9'));
+  Check(not ValidMuseName(''));
+  Check(not ValidMuseName('a b'));
+  Check(not ValidMuseName('a.b'));
+  Check(not ValidMuseName(StringOfChar('a', 51)));
+  try
+    MuseBaseName('1bad');
+    Fail('bad identifier');
+  except
+    on EMagisterError do ;
+  end;
+end;
+
+procedure TTestMagisterSource.MuseSkeletonAndManifest;
+var
+  S, M: string;
+begin
+  S := MuseSource('Mailer');
+  Check(Pos('unit MailerMuse;', S) = 1, S);
+  Check(Pos('TMailerMuse = class(TCastaliaMuse)', S) > 0, S);
+  Check(Pos('function TMailerMuse.Name: TCString;', S) > 0, S);
+  Check(Pos('Result := ''mailer'';', S) > 0, S);
+  Check(Pos('procedure TMailerMuse.Register(AContext: TMuseContext);', S) > 0, S);
+  Check(Pos('procedure TMailerMuse.Boot(AContext: TMuseContext);', S) > 0, S);
+  Check(Pos(#13#10, S) > 0, 'CRLF');
+  M := MuseManifestSource('BlogAdmin');
+  Check(Pos('name=blog_admin', M) > 0, M);
+  Check(Pos('unit=BlogAdminMuse', M) > 0, M);
+  Check(Pos('class=TBlogAdminMuse', M) > 0, M);
+  Check(Pos('requires=', M) > 0, M);
+end;
+
+procedure TTestMagisterSource.MusesUnitListsTheMuses;
+var
+  U, C: TStringList;
+  S: string;
+begin
+  S := MusesUnitSource(nil, nil);
+  Check(Pos('unit Muses;', S) = 1, S);
+  Check(Pos('procedure LoadMuses(AApp: TCastaliaApp; AConfig: TCastaliaConfig);', S) > 0, S);
+  Check(Pos('Registry.Add', S) = 0, 'no muses');
+  Check(Pos('  Registry.Free;', S) > 0, 'freed at the end');
+  U := TStringList.Create;
+  C := TStringList.Create;
+  try
+    U.Add('AuthMuse'); C.Add('TAuthMuse');
+    U.Add('MailerMuse'); C.Add('TMailerMuse');
+    S := MusesUnitSource(U, C);
+  finally
+    C.Free;
+    U.Free;
+  end;
+  Check(Pos('  AuthMuse,' + #13#10 + '  MailerMuse;', S) > 0, S);
+  Check(Pos('Registry.Add(TAuthMuse.Create);', S) > 0, S);
+  Check(Pos('Registry.Add(TMailerMuse.Create);', S) > 0, S);
+end;
 
 procedure TTestMagisterSource.PlainControllerHasOnlyIndex;
 var
@@ -963,6 +1045,38 @@ begin
   end;
 end;
 
+function WriteText(const AFileName, AText: string): Boolean;
+var
+  L: TStringList;
+begin
+  ForceDirectories(ExtractFilePath(AFileName));
+  L := TStringList.Create;
+  try
+    L.Text := AText;
+    L.SaveToFile(AFileName);
+  finally
+    L.Free;
+  end;
+  Result := True;
+end;
+
+procedure TTestMagisterProject.NewProject;
+begin
+  CheckEquals(0, Run('new Shop --dir=' + FDir + ' --castalia=' + Src));
+  SetCurrentDir(FDir + '\Shop');
+end;
+
+{ A folder with muse.ini and the unit, like one found on the web. }
+procedure TTestMagisterProject.MakeSourceMuse(const AFolder, AName, AClass, ARequires: string);
+begin
+  WriteText(FDir + '\' + AFolder + '\muse.ini',
+    '[muse]'#13#10'name=' + AName + #13#10'version=1.2.3'#13#10'description=Does things'#13#10 +
+    'unit=' + AClass + 'Unit'#13#10'class=T' + AClass + #13#10'requires=' + ARequires + #13#10);
+  WriteText(FDir + '\' + AFolder + '\' + AClass + 'Unit.pas',
+    'unit ' + AClass + 'Unit; interface implementation end.');
+  WriteText(FDir + '\' + AFolder + '\assets\style.css', 'body {}');
+end;
+
 procedure TTestMagisterProject.AppNames;
 var
   Bad: array[0..5] of string;
@@ -1132,6 +1246,156 @@ begin
   CheckEquals(0, Run('build'), FOut.Text);
   Check(FileExists(FDir + '\Shop\build\Shop.exe'), 'exe: ' + FOut.Text);
   Check(Pos('Built build\Shop.exe', FOut.Text) > 0, FOut.Text);
+end;
+
+procedure TTestMagisterProject.NewScaffoldsTheMusesUnit;
+var
+  Dpr, U: string;
+begin
+  NewProject;
+  Check(FileExists(FDir + '\Shop\muses\Muses.pas'), 'Muses.pas');
+  U := ReadFile(FDir + '\Shop\muses\Muses.pas');
+  Check(Pos('procedure LoadMuses', U) > 0, U);
+  Dpr := ReadFile(FDir + '\Shop\Shop.dpr');
+  Check(Pos('Muses;', Dpr) > 0, 'uses Muses');
+  Check(Pos('LoadMuses(App, Config);', Dpr) > 0, 'calls LoadMuses');
+  Check(Pos('LoadMuses(App', Dpr) < Pos('RunRouteListCommand(App.Router)', Dpr), 'before route:list');
+  CheckEquals(2, Run('new Muses --dir=' + FDir + ' --castalia=' + Src), 'an app may not be called Muses');
+end;
+
+procedure TTestMagisterProject.MakeMuseWritesFilesAndTheRegistryUnit;
+var
+  U: string;
+begin
+  NewProject;
+  CheckEquals(0, Run('make:muse Mailer'), FOut.Text);
+  Check(FileExists(FDir + '\Shop\muses\mailer\muse.ini'), 'manifest');
+  Check(FileExists(FDir + '\Shop\muses\mailer\MailerMuse.pas'), 'unit');
+  U := ReadFile(FDir + '\Shop\muses\Muses.pas');
+  Check(Pos('MailerMuse;', U) > 0, U);
+  Check(Pos('Registry.Add(TMailerMuse.Create);', U) > 0, U);
+  Check(Pos('(1 muse)', FOut.Text) > 0, FOut.Text);
+  CheckEquals(0, Run('make:muse BlogAdmin'), FOut.Text);
+  U := ReadFile(FDir + '\Shop\muses\Muses.pas');
+  Check(Pos('blog_admin', ReadFile(FDir + '\Shop\muses\blog_admin\muse.ini')) > 0);
+  Check(Pos('BlogAdminMuse', U) > 0, U);
+  Check(Pos('(2 muses)', FOut.Text) > 0, FOut.Text);
+  Check(Pos('does not load muses', FOut.Text) = 0, 'the scaffolded program already loads them');
+end;
+
+procedure TTestMagisterProject.MakeMuseRefusesOverwriteAndBadNames;
+begin
+  NewProject;
+  CheckEquals(2, Run('make:muse'), 'no name');
+  CheckEquals(2, Run('make:muse A B'), 'two names');
+  CheckEquals(2, Run('make:muse A --nope'), 'option');
+  CheckEquals(1, Run('make:muse 1bad'), 'bad identifier');
+  CheckEquals(0, Run('make:muse Mailer'));
+  WriteText(FDir + '\Shop\muses\mailer\MailerMuse.pas', 'edited');
+  CheckEquals(1, Run('make:muse Mailer'), 'again');
+  Check(Pos('already exists', FOut.Text) > 0, FOut.Text);
+  CheckEquals('edited', Trim(ReadFile(FDir + '\Shop\muses\mailer\MailerMuse.pas')), 'left alone');
+end;
+
+procedure TTestMagisterProject.MuseListShowsVersionsAndMissingRequirements;
+begin
+  NewProject;
+  CheckEquals(0, Run('muse:list'));
+  Check(Pos('No muses installed', FOut.Text) > 0, FOut.Text);
+  MakeSourceMuse('src1', 'admin', 'Admin', 'auth, mailer');
+  MakeSourceMuse('src2', 'mailer', 'Mailer', '');
+  CheckEquals(0, Run('muse:install ' + FDir + '\src1'), FOut.Text);
+  CheckEquals(0, Run('muse:install ' + FDir + '\src2'), FOut.Text);
+  CheckEquals(0, Run('muse:list'));
+  Check(Pos('admin 1.2.3  Does things  [MISSING: auth]', FOut.Text) > 0, FOut.Text);
+  Check(Pos('mailer 1.2.3  Does things', FOut.Text) > 0, FOut.Text);
+  CheckEquals(2, Run('muse:list extra'));
+end;
+
+procedure TTestMagisterProject.MuseInstallCopiesAFolder;
+var
+  U: string;
+begin
+  NewProject;
+  MakeSourceMuse('download\muse-mailer-main', 'mailer', 'Mailer', '');
+  CheckEquals(0, Run('muse:install ' + FDir + '\download\muse-mailer-main'), FOut.Text);
+  Check(FileExists(FDir + '\Shop\muses\mailer\MailerUnit.pas'), 'unit copied under the muse name');
+  Check(FileExists(FDir + '\Shop\muses\mailer\assets\style.css'), 'sub folders copied');
+  U := ReadFile(FDir + '\Shop\muses\Muses.pas');
+  Check(Pos('Registry.Add(TMailer.Create);', U) > 0, U);
+  CheckEquals(1, Run('muse:install ' + FDir + '\download\muse-mailer-main'), 'again');
+  Check(Pos('already exists', FOut.Text) > 0, FOut.Text);
+  CheckEquals(0, Run('muse:install ' + FDir + '\download\muse-mailer-main --force'), 'forced');
+  CheckEquals(1, Run('muse:install ' + FDir + '\Shop\muses\mailer'), 'from itself');
+  Check(Pos('already in', FOut.Text) > 0, FOut.Text);
+  CheckEquals(2, Run('muse:install'), 'no folder');
+  CheckEquals(2, Run('muse:install a b'), 'two folders');
+  CheckEquals(2, Run('muse:install a --nope'), 'option');
+end;
+
+procedure TTestMagisterProject.MuseInstallRejectsBrokenManifests;
+begin
+  NewProject;
+  CheckEquals(1, Run('muse:install ' + FDir + '\nothing'), 'no folder');
+  Check(Pos('muse.ini', FOut.Text) > 0, FOut.Text);
+  MakeSourceMuse('bad1', 'has space', 'Bad1', '');
+  CheckEquals(1, Run('muse:install ' + FDir + '\bad1'), 'bad name');
+  Check(Pos('name=', FOut.Text) > 0, FOut.Text);
+  MakeSourceMuse('bad2', 'ok', 'Bad2', 'bad.name');
+  CheckEquals(1, Run('muse:install ' + FDir + '\bad2'), 'bad requires');
+  MakeSourceMuse('bad3', 'ok3', 'Bad3', '');
+  SysUtils.DeleteFile(FDir + '\bad3\Bad3Unit.pas');
+  CheckEquals(1, Run('muse:install ' + FDir + '\bad3'), 'unit file missing');
+  Check(Pos('Bad3Unit.pas', FOut.Text) > 0, FOut.Text);
+  Check(not DirectoryExists(FDir + '\Shop\muses\ok3'), 'nothing copied');
+end;
+
+procedure TTestMagisterProject.MuseRemoveDeletesAndWarns;
+begin
+  NewProject;
+  MakeSourceMuse('s1', 'mailer', 'Mailer', '');
+  MakeSourceMuse('s2', 'admin', 'Admin', 'mailer');
+  CheckEquals(0, Run('muse:install ' + FDir + '\s1'));
+  CheckEquals(0, Run('muse:install ' + FDir + '\s2'));
+  CheckEquals(0, Run('muse:remove mailer'), FOut.Text);
+  Check(Pos('admin still requires mailer', FOut.Text) > 0, FOut.Text);
+  Check(not DirectoryExists(FDir + '\Shop\muses\mailer'), 'folder gone');
+  Check(Pos('TMailer', ReadFile(FDir + '\Shop\muses\Muses.pas')) = 0, 'unit rewritten');
+  CheckEquals(1, Run('muse:remove mailer'), 'again');
+  CheckEquals(2, Run('muse:remove'), 'no name');
+  CheckEquals(2, Run('muse:remove ..'), 'path-like name');
+  CheckEquals(2, Run('muse:remove a b'), 'two names');
+end;
+
+procedure TTestMagisterProject.MuseCommandsNeedAProject;
+begin
+  SetCurrentDir(FDir);
+  CheckEquals(1, Run('muse:list'));
+  Check(Pos('magister.ini', FOut.Text) > 0, FOut.Text);
+  CheckEquals(1, Run('muse:sync'));
+  CheckEquals(1, Run('make:muse Mailer'));
+  CheckEquals(1, Run('muse:remove mailer'));
+  CheckEquals(1, Run('muse:install ' + FDir));
+  Check(not DirectoryExists(FDir + '\muses'), 'nothing created');
+end;
+
+procedure TTestMagisterProject.ProgramWithoutLoadMusesGetsAHint;
+begin
+  NewProject;
+  WriteText(FDir + '\Shop\Shop.dpr', 'program Shop; begin end.');
+  CheckEquals(0, Run('make:muse Mailer'), FOut.Text);
+  Check(Pos('Shop.dpr does not load muses yet', FOut.Text) > 0, FOut.Text);
+  Check(Pos('LoadMuses(App, Config);', FOut.Text) > 0, FOut.Text);
+end;
+
+procedure TTestMagisterProject.ProjectWithMusesBuilds;
+begin
+  if FindDelphi7Compiler = '' then Exit;
+  NewProject;
+  CheckEquals(0, Run('make:muse Mailer'), FOut.Text);
+  CheckEquals(0, Run('make:muse BlogAdmin'), FOut.Text);
+  CheckEquals(0, Run('build'), FOut.Text);
+  Check(FileExists(FDir + '\Shop\build\Shop.exe'), 'exe: ' + FOut.Text);
 end;
 
 initialization
