@@ -54,6 +54,13 @@ type
     procedure PublicPagesSetNoCookie;
     procedure ShowRendersThePost;
     procedure ShowListsTheCommentsAndEscapesThem;
+    procedure ShowLinksToTheCommentForm;
+    procedure CommentFormHasFieldsAndAToken;
+    procedure CommentFormForUnknownPostIs404;
+    procedure AddCommentWithoutTokenIsForbidden;
+    procedure AddCommentInsertsAndRedirects;
+    procedure AddCommentCannotChooseThePost;
+    procedure AddCommentRejectsBlankFieldsAndKeepsInput;
     procedure ShowUnknownSlugIsAnHtml404;
     procedure AdminNeedsALogin;
     procedure CreateWithoutTokenIsForbidden;
@@ -354,6 +361,102 @@ begin
   Check(Pos('<h2>Comments</h2>', R.Body) > 0, 'section');
   Check(Pos('Eve &lt;b&gt;, 2026-12-05', R.Body) > 0, 'author and date escaped');
   Check(Pos('nice &amp; short', R.Body) > 0, 'body escaped');
+end;
+
+procedure TTestBlog.ShowLinksToTheCommentForm;
+var
+  R: TCastaliaResponse;
+begin
+  QueuePost('hello', 'Hello', 'text');
+  R := Page('/posts/hello');
+  Check(Pos('href="/posts/hello/comments/new"', R.Body) > 0, 'link to the form');
+  CheckEquals('', R.Header('Set-Cookie'), 'reading a post still sets no cookie');
+end;
+
+procedure TTestBlog.CommentFormHasFieldsAndAToken;
+var
+  R: TCastaliaResponse;
+begin
+  QueuePost('hello', 'Hello <i>', 'text');
+  R := Page('/posts/hello/comments/new');
+  CheckEquals(200, R.Status);
+  Check(Pos('name="author"', R.Body) > 0, 'author field');
+  Check(Pos('name="body"', R.Body) > 0, 'body field');
+  Check(Pos('action="/posts/hello/comments"', R.Body) > 0, 'posts to the comments route');
+  Check(Pos('&ldquo;Hello &lt;i&gt;&rdquo;', R.Body) > 0, 'title escaped');
+  Check(TokenFrom(R) <> '', 'csrf token');
+end;
+
+procedure TTestBlog.CommentFormForUnknownPostIs404;
+begin
+  CheckEquals(404, Page('/posts/nope/comments/new').Status);
+end;
+
+procedure TTestBlog.AddCommentWithoutTokenIsForbidden;
+var
+  R: TCastaliaResponse;
+  I: Integer;
+begin
+  QueuePost('hello', 'Hello', 'text');
+  R := Form('/posts/hello/comments', 'author=Eve&body=Hi', '');
+  CheckEquals(403, R.Status);
+  for I := 0 to FFake.StatementCount - 1 do
+    Check(Pos('INSERT', FFake.SqlAt(I)) = 0, 'nothing was written');
+end;
+
+procedure TTestBlog.AddCommentInsertsAndRedirects;
+var
+  R: TCastaliaResponse;
+  Token: string;
+  N: Integer;
+begin
+  QueuePost('hello', 'Hello', 'text');
+  Token := TokenFrom(Page('/posts/hello/comments/new'));
+  QueuePost('hello', 'Hello', 'text');             { the POST looks the post up again }
+  FFake.EnqueueRow(['id', 5]);                     { last_insert_rowid }
+  N := FFake.StatementCount;
+  R := Form('/posts/hello/comments', 'author=' + UrlEncode('  Eve ') + '&body=' +
+    UrlEncode('Nice <b>post</b>'), Token);
+  CheckEquals(303, R.Status);
+  CheckEquals('/posts/hello#comments', R.Header('Location'));
+  CheckEquals('INSERT INTO "comments" ("author", "body", "created_at", "post_id") ' +
+    'VALUES (?, ?, ?, ?)', FFake.SqlAt(N + 1));
+  CheckEquals('Eve', VarToStr(FFake.ParamsAt(N + 1)[0]), 'trimmed');
+  CheckEquals('Nice <b>post</b>', VarToStr(FFake.ParamsAt(N + 1)[1]), 'stored raw, escaped on output');
+  CheckEquals(1, Integer(FFake.ParamsAt(N + 1)[3]), 'post id from the post, not the form');
+end;
+
+procedure TTestBlog.AddCommentCannotChooseThePost;
+var
+  Token: string;
+  N: Integer;
+begin
+  QueuePost('hello', 'Hello', 'text');
+  Token := TokenFrom(Page('/posts/hello/comments/new'));
+  QueuePost('hello', 'Hello', 'text');
+  FFake.EnqueueRow(['id', 5]);
+  N := FFake.StatementCount;
+  Form('/posts/hello/comments', 'author=Eve&body=Hi&post_id=99&PostId=99&id=7&created_at=2000-01-01',
+    Token);
+  CheckEquals(1, Integer(FFake.ParamsAt(N + 1)[3]), 'post_id');
+  Check(Now - TDateTime(FFake.ParamsAt(N + 1)[2]) < 1, 'created_at is the server time');
+end;
+
+procedure TTestBlog.AddCommentRejectsBlankFieldsAndKeepsInput;
+var
+  R: TCastaliaResponse;
+  Token: string;
+  I: Integer;
+begin
+  QueuePost('hello', 'Hello', 'text');
+  Token := TokenFrom(Page('/posts/hello/comments/new'));
+  QueuePost('hello', 'Hello', 'text');
+  R := Form('/posts/hello/comments', 'author=' + UrlEncode('<Eve>') + '&body=', Token);
+  CheckEquals(422, R.Status);
+  Check(Pos('is required', R.Body) > 0, 'error shown');
+  Check(Pos('value="&lt;Eve&gt;"', R.Body) > 0, 'author kept and escaped');
+  for I := 0 to FFake.StatementCount - 1 do
+    Check(Pos('INSERT', FFake.SqlAt(I)) = 0, 'nothing was written');
 end;
 
 procedure TTestBlog.ShowUnknownSlugIsAnHtml404;

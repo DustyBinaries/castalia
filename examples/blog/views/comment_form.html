@@ -1,0 +1,16 @@
+@extends('layouts.main')
+@section('title', 'Add a comment')
+@section('body')
+<h1>Comment on &ldquo;{{ post.title }}&rdquo;</h1>
+<form class="stack" method="post" action="/posts/{{ post.slug }}/comments">
+  {!! csrf_field !!}
+  <label for="a">Your name</label>
+  <input id="a" type="text" name="author" value="{{ comment.author }}" maxlength="80" required>
+  @if(errors.author)<span class="err">{{ errors.author }}</span>@endif
+  <label for="b">Comment</label>
+  <textarea id="b" name="body" required>{{ comment.body }}</textarea>
+  @if(errors.body)<span class="err">{{ errors.body }}</span>@endif
+  <button>Post comment</button>
+</form>
+<p><a href="/posts/{{ post.slug }}">&larr; Back to the post</a></p>
+@endsection

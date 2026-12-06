@@ -7,7 +7,7 @@
   <div class="body">{{ post.body }}</div>
 </article>
 @if(comments)
-<section class="comments">
+<section class="comments" id="comments">
   <h2>Comments</h2>
   @foreach(comments as c)
   <div class="comment">
@@ -17,5 +17,6 @@
   @endforeach
 </section>
 @endif
+<p id="comments-link"><a href="/posts/{{ post.slug }}/comments/new">Add a comment</a></p>
 <p><a href="/">&larr; All posts</a></p>
 @endsection

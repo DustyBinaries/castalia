@@ -5,6 +5,8 @@ unit BlogController;
 
     TBlogController   public pages     GET /              Index   (?page=N)
                                        GET /posts/:slug   Show
+                                       GET  /posts/:slug/comments/new  CommentForm
+                                       POST /posts/:slug/comments      AddComment
     TAdminController  behind sign-in   GET  /admin                 Index
                                        GET  /admin/posts/new       Compose (form)
                                        POST /admin/posts           Store
@@ -25,6 +27,7 @@ uses
 const
   PerPage = 5;
   TitleRules = 'title=required|max:200;body=required|max:8000';
+  CommentRules = 'author=required|max:80;body=required|max:2000';
 
 type
   TBlogBase = class(TCastaliaController)
@@ -36,10 +39,16 @@ type
   TBlogController = class(TBlogBase)
   private
     FSlug: TCString;
+    { The published post for the route's slug; 404 when there is none. Caller frees. }
+    function PublishedPost: TPost;
+    procedure ShowCommentForm(AStatus: Integer; APost: TPost; AAuthor, ABody: TCString;
+      AErrors: TStrings);
   published
     property Slug: TCString read FSlug write FSlug;     { from /posts/:slug }
     procedure Index;
     procedure Show;
+    procedure CommentForm;
+    procedure AddComment;
   end;
 
   TAdminController = class(TBlogBase)
@@ -69,6 +78,8 @@ procedure RegisterBlogRoutes(ARouter: TCastaliaRouter);
 begin
   ARouter.Get('/', TBlogController, 'Index');
   ARouter.Get('/posts/:slug(slug)', TBlogController, 'Show');
+  ARouter.Get('/posts/:slug(slug)/comments/new', TBlogController, 'CommentForm');
+  ARouter.Post('/posts/:slug(slug)/comments', TBlogController, 'AddComment');
   ARouter.Get('/admin', TAdminController, 'Index');
   ARouter.Get('/admin/posts/new', TAdminController, 'Compose');
   ARouter.Post('/admin/posts', TAdminController, 'Store');
@@ -155,6 +166,86 @@ begin
       end;
     finally
       Comments.Free;
+    end;
+  finally
+    Post.Free;
+  end;
+end;
+
+function TBlogController.PublishedPost: TPost;
+begin
+  Result := TPost(FirstModel(TPost,
+    ModelQuery(Db, TPost).Where('slug', Slug).Where('published', 1)));
+  if Result = nil then
+    Fail(404, 'No such post');
+end;
+
+{ The form needs the session (CSRF token), so it is Render, not RenderPublic: only
+  readers who open the form get a cookie. }
+procedure TBlogController.ShowCommentForm(AStatus: Integer; APost: TPost;
+  AAuthor, ABody: TCString; AErrors: TStrings);
+var
+  Data, Comment, Errs: TGlassValue;
+  I: Integer;
+begin
+  Data := TGlassValue.Create(gkMap);
+  try
+    Data.Put('post', TGlassValue.CreateObject(APost));
+    Comment := Data.NewMap('comment');
+    Comment.SetStr('author', AAuthor);
+    Comment.SetStr('body', ABody);
+    Errs := Data.NewMap('errors');
+    if AErrors <> nil then
+      for I := 0 to AErrors.Count - 1 do
+        Errs.SetStr(AErrors.Names[I], AErrors.ValueFromIndex[I]);
+    ViewService.Render(Request, Response, AStatus, 'comment_form', Data);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TBlogController.CommentForm;
+var
+  Post: TPost;
+begin
+  Post := PublishedPost;
+  try
+    ShowCommentForm(200, Post, '', '', nil);
+  finally
+    Post.Free;
+  end;
+end;
+
+procedure TBlogController.AddComment;
+var
+  Post: TPost;
+  Fields, Errors: TStringList;
+  Comment: TComment;
+begin
+  Post := PublishedPost;
+  try
+    Fields := TStringList.Create;
+    Errors := TStringList.Create;
+    try
+      Fields.Add('author=' + Trim(Request.Input('author')));
+      Fields.Add('body=' + Trim(Request.Input('body')));
+      if not ValidateFields(Fields, CommentRules, Errors) then
+      begin
+        ShowCommentForm(422, Post, Fields.Values['author'], Fields.Values['body'], Errors);
+        Exit;
+      end;
+      Comment := TComment.Create;
+      try
+        Comment.PostId := Post.Id;                  { never from the form }
+        Comment.Fill(Fields, 'author,body', nil);   { only these two }
+        Comment.Save(Db);
+      finally
+        Comment.Free;
+      end;
+      Response.Redirect('/posts/' + Post.Slug + '#comments');
+    finally
+      Errors.Free;
+      Fields.Free;
     end;
   finally
     Post.Free;
