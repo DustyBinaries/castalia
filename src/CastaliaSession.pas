@@ -35,7 +35,8 @@ unit CastaliaSession;
       uses the session renews it.
 
   Cookie: name "castalia_session", HttpOnly, SameSite=Lax, Path=/, and NOT Secure by
-  default (development runs on http): set CookieOptions.Secure := True behind https.
+  default (development runs on http); it becomes Secure by itself on a TLS request
+  (Req.IsSecure, App.EnableTls), and behind a proxy that ends TLS set CookieOptions.Secure := True.
   The signing key must be at least 16 bytes; use 32+ random bytes from configuration. }
 
 interface
@@ -779,19 +780,22 @@ end;
 
 procedure TSessionManager.Finish(Req: TCastaliaRequest; Res: TCastaliaResponse);
 var
+  Opts: TCookieOptions;
   S: TCastaliaSession;
   Data: TStringList;
   I: Integer;
 begin
   S := SessionOf(Req);
   if (S = nil) or not S.Loaded then Exit;           { never used: nothing to do }
+  Opts := FCookieOptions;
+  if Req.IsSecure then Opts.Secure := True;         { https: never send it over http }
   for I := 0 to S.Retired.Count - 1 do
     FStore.Delete(S.Retired[I]);
   if S.IsEmpty then
   begin
     { no point keeping an empty session }
     if not S.IsNew then FStore.Delete(S.Id);
-    if S.CookieId <> '' then Res.DeleteCookie(FCookieName, FCookieOptions);
+    if S.CookieId <> '' then Res.DeleteCookie(FCookieName, Opts);
     Exit;
   end;
   if S.Dirty or S.IsNew or S.Regenerated then
@@ -805,7 +809,7 @@ begin
     end;
   end;
   if S.Id <> S.CookieId then                        { new or regenerated }
-    Res.SetSignedCookie(FCookieName, S.Id, FKey, FCookieOptions);
+    Res.SetSignedCookie(FCookieName, S.Id, FKey, Opts);
 end;
 
 end.

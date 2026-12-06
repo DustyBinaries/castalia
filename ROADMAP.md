@@ -91,7 +91,7 @@ First-party muses make good dogfooding: Auth, Mailer, Admin scaffolding, OpenAPI
 - [x] Structured logging, health endpoint, metrics hooks (`CastaliaLog` levels and console/file/JSON sinks, request id and access log, `Health` 503 while draining, `CastaliaMetrics` plus the `muses/metrics` muse; `docs/logging.md`, `docs/metrics.md`). Graceful shutdown (`Stop` drains running requests) is done too; TLS, request limits and timeouts are partly there (`MaxBodyBytes`, `ReadTimeoutMs`), server TLS is not.
 - [ ] Windows Service and Linux (FPC/Delphi Linux) deployment notes
 - [ ] Load tests and profiling, memory-leak checks (FastMM in full-debug mode)
-- [ ] Security review: headers, path traversal in static files, upload handling
+- [x] Security review: headers, path traversal in static files, upload handling (default security headers, Secure session cookie on TLS, CRLF checks tested; written up with the gaps left to the app in `docs/security.md`)
 
 ## Phase 9: Docs and 1.0
 - [x] `README.md` with an overview and a minimal example per feature

@@ -35,6 +35,8 @@ type
     FSecure: Boolean;
     FTlsPassword: string;
     FHstsMaxAge: Integer;
+    FSecurityHeaders: Boolean;
+    FContentSecurityPolicy: string;
     FShutdownTimeoutMs: Integer;
     FScheduler: IScheduler;
     FWorker: IJobWorker;
@@ -62,6 +64,7 @@ type
     procedure TlsPassword(var APassword: string);
     procedure ServerException(AContext: TIdContext; AException: Exception);
     procedure ServerQuerySslPort(APort: Word; var VUseSSL: Boolean);
+    procedure ApplySecurityHeaders(Res: TCastaliaResponse);
     procedure Dispatch(Req: TCastaliaRequest; Res: TCastaliaResponse);
     procedure Observe(Req: TCastaliaRequest; Res: TCastaliaResponse; ASeconds: Double);
     procedure RenderErrorPage(Req: TCastaliaRequest; Res: TCastaliaResponse);
@@ -175,6 +178,13 @@ type
       (0 = none, the default). Browsers then refuse plain http for the host for that
       long: turn it on once https works for good. }
     property HstsMaxAge: Integer read FHstsMaxAge write FHstsMaxAge;
+    { Default response headers (default True): X-Content-Type-Options: nosniff,
+      X-Frame-Options: SAMEORIGIN and Referrer-Policy: same-origin, each only when the
+      handler did not set that header itself. Set False if the app is meant to be
+      framed by other sites. ContentSecurityPolicy, when not empty, is sent the same way
+      (no default: a good policy depends on the pages, see docs/security.md). }
+    property SecurityHeaders: Boolean read FSecurityHeaders write FSecurityHeaders;
+    property ContentSecurityPolicy: string read FContentSecurityPolicy write FContentSecurityPolicy;
     property ShutdownTimeoutMs: Integer read FShutdownTimeoutMs write FShutdownTimeoutMs;
 
     { Optional. Start starts it once the server is listening; Stop stops it first and
@@ -231,11 +241,13 @@ begin
   Lg.AddSink(TConsoleSink.Create(lfText));
   FLogger := Lg;
   FShutdownTimeoutMs := 5000;
+  FSecurityHeaders := True;
   FMaxBodyBytes := 8 * 1024 * 1024;
   FReadTimeoutMs := 30000;
   FCompressMinBytes := 1024;
   FServer := TIdHTTPServer.Create(nil);
   FServer.DefaultPort := APort;
+  FServer.ServerSoftware := 'Castalia';   { not the Indy version }
   FServer.KeepAlive := True;
   FServer.OnCommandGet := HandleCommand;
   FServer.OnCommandOther := HandleCommand;   { PUT / DELETE / PATCH / OPTIONS }
@@ -425,6 +437,21 @@ begin
   if FLogger <> nil then FLogger.Error(ALine);
 end;
 
+procedure TCastaliaApp.ApplySecurityHeaders(Res: TCastaliaResponse);
+  procedure Default(const AName, AValue: string);
+  begin
+    if Res.Header(AName) = '' then Res.SetHeader(AName, AValue);
+  end;
+begin
+  if FSecurityHeaders then
+  begin
+    Default('X-Content-Type-Options', 'nosniff');
+    Default('X-Frame-Options', 'SAMEORIGIN');
+    Default('Referrer-Policy', 'same-origin');
+  end;
+  if FContentSecurityPolicy <> '' then Default('Content-Security-Policy', FContentSecurityPolicy);
+end;
+
 procedure TCastaliaApp.Observe(Req: TCastaliaRequest; Res: TCastaliaResponse;
   ASeconds: Double);
 begin
@@ -463,6 +490,7 @@ begin
     Req.RequestId := Id;
     Dispatch(Req, Res);
     Res.SetHeader('X-Request-Id', Id);
+    ApplySecurityHeaders(Res);
     if Req.IsSecure and (FHstsMaxAge > 0) then
       Res.SetHeader('Strict-Transport-Security', 'max-age=' + IntToStr(FHstsMaxAge));
     QueryPerformanceCounter(T1);
