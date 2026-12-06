@@ -10,3 +10,6 @@
 /magister/build/
 /examples/hello/build/
 /build/
+/examples/blog/build/
+/examples/blog/blog.db
+/examples/blog/sessions/

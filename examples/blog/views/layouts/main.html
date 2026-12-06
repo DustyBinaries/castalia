@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@yield('title', 'Castalia Blog')</title>
+<style>
+  body { font: 17px/1.55 Georgia, serif; max-width: 40rem; margin: 0 auto; padding: 0 1rem 3rem; color: #222; }
+  header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #ddd; margin: 1.2rem 0 2rem; padding-bottom: .6rem; }
+  header a.brand { font-size: 1.4rem; font-weight: bold; text-decoration: none; color: inherit; }
+  nav { font: .9rem system-ui, sans-serif; display: flex; gap: 1rem; align-items: center; }
+  nav form { display: inline; margin: 0; }
+  nav button { background: none; border: 0; color: #06c; cursor: pointer; font: inherit; padding: 0; }
+  a { color: #06c; }
+  .meta { font: .85rem system-ui, sans-serif; color: #777; }
+  .body { white-space: pre-wrap; }
+  .notice { background: #e8f5e9; padding: .5rem .8rem; border-radius: 4px; font: .9rem system-ui, sans-serif; }
+  .err { color: #b00020; font: .85rem system-ui, sans-serif; }
+  .pager { display: flex; justify-content: space-between; font: .9rem system-ui, sans-serif; margin-top: 2rem; }
+  form.stack label, form.stack input[type=text], form.stack input[type=password], form.stack textarea, form.stack button { display: block; width: 100%; box-sizing: border-box; font: inherit; }
+  form.stack input[type=text], form.stack input[type=password], form.stack textarea { padding: .4rem; margin: .2rem 0 .3rem; }
+  form.stack textarea { min-height: 14rem; }
+  form.stack button { width: auto; padding: .4rem 1.2rem; margin-top: .8rem; }
+  table { width: 100%; border-collapse: collapse; font: .95rem system-ui, sans-serif; }
+  td, th { text-align: left; padding: .35rem .3rem; border-bottom: 1px solid #eee; }
+  td form { display: inline; }
+</style>
+<header>
+  <a class="brand" href="/">Castalia Blog</a>
+  <nav>
+    @if(authed)
+      <a href="/admin">Admin</a>
+      <form method="post" action="/logout">{!! csrf_field !!}<button>Sign out</button></form>
+    @endif
+    @if(!authed)<a href="/login">Sign in</a>@endif
+  </nav>
+</header>
+@yield('body')
+</html>

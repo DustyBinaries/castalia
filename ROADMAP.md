@@ -65,12 +65,12 @@
 - [ ] **Exit:** a new project goes from zero to running with three commands
 
 ## Phase 5: Data layer
-- [ ] An abstract `IConnection` driver interface so Castalia isn't tied to one component set (D7 has no FireDAC, so adapters for IBX/Zeos/ADO, with Firebird as the first target)
-- [ ] Query builder (fluent, no generics): `Table('users').Where('age','>',18).Get`
+- [x] An abstract `IConnection` driver interface so Castalia isn't tied to one component set (done: `CastaliaData`; the Zeos 7.2.4 adapter `CastaliaDataZeos` covers Firebird 2.5 and SQLite, IBX/ADO adapters are still open; per-request connections through `CastaliaDatabase`; `docs/data.md`)
+- [x] Query builder (fluent, no generics): `Table(Db, 'users').Where('age','>',18).Get` (done: `CastaliaQuery`, refcounted `IQuery`, validated identifiers, Firebird 2.5 and SQLite grammars)
 - [ ] Active-record-style models via published properties
 - [ ] Migrations with a versioned history table, plus seeders
-- [ ] Transactions, parameterized queries only (SQL injection safety by default)
-- [ ] **Exit:** CRUD plus migrations on Firebird and one other database
+- [x] Transactions, parameterized queries only (SQL injection safety by default) (done: `BeginTransaction` rolls back when released uncommitted; values are always bound parameters, nested transactions and savepoints are not supported yet)
+- [ ] **Exit:** CRUD plus migrations on Firebird and one other database (CRUD is done and tested on both, see `examples/blog`; migrations are what is left)
 
 ## Phase 6: Application services
 - [x] Sessions (memory/file stores done, DB store arrives with the data layer), cookies with signing; see `docs/sessions.md`
@@ -107,5 +107,7 @@ First-party muses make good dogfooding: Auth, Mailer, Admin scaffolding, OpenAPI
 
 ## Suggested MVP milestone
 A "blog" demo app: routes, controller, Glass Bead layout, Firebird query builder, built and served via Magister, compiled on D7 and a modern Delphi.
+
+**Status:** `examples/blog` is a working skeleton (public list and posts, signed-in admin to create, edit and delete, SQLite or Firebird 2.5, tested). Still missing for the milestone: migrations in place of `BlogSchema`, building and serving it through Magister (`serve`/`build`), a compile on a modern Delphi (no CI yet), and comments or tags if you want them.
 
 If you'd like, I can turn this into a more detailed document (a Word or Markdown file) or expand any phase, for example the Glass Bead grammar or the `IMuse` interface design.

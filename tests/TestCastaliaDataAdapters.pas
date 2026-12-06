@@ -15,7 +15,7 @@ interface
 uses
   SysUtils, Variants, TestFramework, CastaliaStrings, CastaliaData,
   Classes, CastaliaConfig, CastaliaContainer, CastaliaDatabase,
-  CastaliaQuery, CastaliaDataZeos;
+  CastaliaQuery, CastaliaDataZeos, BlogSchema;
 
 type
   TAdapterTests = class(TTestCase)
@@ -36,6 +36,7 @@ type
     procedure NestedTransactionRaises;
     procedure BadSqlRaisesEDataError;
     procedure FirstReturnsNilWhenNone;
+    procedure BlogSchemaCreatesAndAssignsKeys;
   end;
 
   TSqliteAdapterTests = class(TAdapterTests)
@@ -274,6 +275,43 @@ end;
 procedure TAdapterTests.FirstReturnsNilWhenNone;
 begin
   CheckNull(Table(FDb, 'castalia_t').Where('id', 1).First);
+end;
+
+procedure TAdapterTests.BlogSchemaCreatesAndAssignsKeys;
+var
+  A, B: Int64;
+  Row: TCastaliaRow;
+  Raised: Boolean;
+begin
+  try
+    EnsureSchema(FDb);
+    EnsureSchema(FDb);                        { running it again is harmless }
+    A := Table(FDb, 'posts').Insert(['slug', 'one', 'title', 'One', 'body', 'b',
+      'published', 1, 'created_at', Now]);
+    B := Table(FDb, 'posts').Insert(['slug', 'two', 'title', 'Two', 'body', 'b',
+      'published', 0, 'created_at', Now]);
+    Check(A > 0, 'the database assigns a key');
+    Check(B > A, 'keys increase');
+    Row := Table(FDb, 'posts').Where('slug', 'two').First;
+    try
+      CheckEquals(B, Row.AsInteger('id'));
+      CheckEquals(0, Row.AsInteger('published'));
+    finally
+      Row.Free;
+    end;
+    Raised := False;
+    try
+      Table(FDb, 'posts').InsertNoKey(['slug', 'one', 'title', 'dup', 'body', 'b',
+        'created_at', Now]);
+    except
+      on EDataError do Raised := True;
+    end;
+    Check(Raised, 'slug is unique');
+  finally
+    try FDb.Execute('drop table posts', []); except on EDataError do ; end;
+    if FDb.Dialect = dFirebird then
+      try FDb.Execute('drop generator gen_posts_id', []); except on EDataError do ; end;
+  end;
 end;
 
 { ---- adapters ---- }

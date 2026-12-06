@@ -139,7 +139,7 @@ Open point: Firebird upper-cases unquoted names. The proposal is that migrations
 
 1. ~~`CastaliaData` + `TFakeConnection` + `CastaliaQuery` with the SQL-generation tests (no DB needed).~~ Done.
 2. ~~`CastaliaDataZeos` with SQLite tests, then Firebird.~~ Done.
-3. ~~`Req.Scope` factory registration~~ Done. Next: a small example (`examples/blog` skeleton).
+3. ~~`Req.Scope` factory registration~~ Done. ~~a small example (`examples/blog` skeleton)~~ Done (`examples/blog`).
 4. Models, then migrations (`make:migration`, `migrate`, `migrate:rollback`).
 
 ## Zeos adapter notes

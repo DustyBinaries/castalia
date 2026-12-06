@@ -1,0 +1,10 @@
+@extends('layouts.main')
+@section('title', post.title)
+@section('body')
+<article>
+  <h1>{{ post.title }}</h1>
+  <p class="meta">{{ post.date }}</p>
+  <div class="body">{{ post.body }}</div>
+</article>
+<p><a href="/">&larr; All posts</a></p>
+@endsection

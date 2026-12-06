@@ -17,6 +17,7 @@ SRC       = ..\src
 MAGISTER  = ..\magister
 EXAMPLE   = ..\examples\users-api
 TODO      = ..\examples\todo-app
+BLOG      = ..\examples\blog
 BUILD     = build
 ZEOS      = $(COMPONENTES)\zeos-7.2.4-stable\src
 ZEOSDIRS  = $(ZEOS)\core;$(ZEOS)\dbc;$(ZEOS)\parsesql;$(ZEOS)\plain
@@ -29,7 +30,7 @@ FRAMEWORK = $(SRC)\Castalia.inc $(SRC)\CastaliaHttp.pas $(SRC)\CastaliaJson.pas 
 
 all: $(BUILD)\CastaliaTests.exe
 
-$(BUILD)\CastaliaTests.exe: CastaliaTests.dpr TestCastaliaQuery.pas TestCastaliaDatabase.pas TestCastaliaPipeline.pas TestCastaliaUploads.pas TestCastaliaServer.pas TestMagister.pas $(MAGISTER)\MagisterGenerators.pas $(MAGISTER)\MagisterCommands.pas TestGlassBead.pas TestGlassViews.pas $(SRC)\CastaliaGlassBead.pas TestCastaliaAuth.pas TestCastaliaSession.pas TestCastaliaValidation.pas TestCastaliaRouteFeatures.pas TestCastaliaController.pas TestCastaliaStatic.pas TestTodoApp.pas $(TODO)\TodoStore.pas $(TODO)\TodoController.pas $(TODO)\TodoAuth.pas $(TODO)\TodoPages.pas TestCastaliaApp.pas TestCastaliaContainer.pas TestCastaliaConfig.pas TestCastaliaStrings.pas TestCastaliaJson.pas TestCastaliaRouter.pas TestCastaliaHttp.pas TestUsersApi.pas $(EXAMPLE)\UserController.pas $(EXAMPLE)\ApiKeyGuard.pas $(FRAMEWORK)
+$(BUILD)\CastaliaTests.exe: CastaliaTests.dpr TestCastaliaQuery.pas TestCastaliaDatabase.pas TestBlog.pas $(BLOG)\BlogText.pas $(BLOG)\BlogView.pas $(BLOG)\BlogAuth.pas $(BLOG)\BlogController.pas TestCastaliaPipeline.pas TestCastaliaUploads.pas TestCastaliaServer.pas TestMagister.pas $(MAGISTER)\MagisterGenerators.pas $(MAGISTER)\MagisterCommands.pas TestGlassBead.pas TestGlassViews.pas $(SRC)\CastaliaGlassBead.pas TestCastaliaAuth.pas TestCastaliaSession.pas TestCastaliaValidation.pas TestCastaliaRouteFeatures.pas TestCastaliaController.pas TestCastaliaStatic.pas TestTodoApp.pas $(TODO)\TodoStore.pas $(TODO)\TodoController.pas $(TODO)\TodoAuth.pas $(TODO)\TodoPages.pas TestCastaliaApp.pas TestCastaliaContainer.pas TestCastaliaConfig.pas TestCastaliaStrings.pas TestCastaliaJson.pas TestCastaliaRouter.pas TestCastaliaHttp.pas TestUsersApi.pas $(EXAMPLE)\UserController.pas $(EXAMPLE)\ApiKeyGuard.pas $(FRAMEWORK)
 	@if not exist $(BUILD)\nul mkdir $(BUILD)
 	$(DCC) $(DCCFLAGS) CastaliaTests.dpr
 
@@ -41,9 +42,9 @@ clean:
 
 # Adapter tests: need Zeos 7.2.4 and a native client (sqlite3.dll or winsqlite3.dll).
 # Set CASTALIA_FB_DB (and optionally _HOST/_USER/_PASSWORD) to include Firebird.
-$(DATABUILD)\CastaliaDataTests.exe: CastaliaDataTests.dpr TestCastaliaDataAdapters.pas $(SRC)\CastaliaDataZeos.pas $(SRC)\CastaliaDatabase.pas $(SRC)\CastaliaData.pas $(SRC)\CastaliaQuery.pas
+$(DATABUILD)\CastaliaDataTests.exe: CastaliaDataTests.dpr TestCastaliaDataAdapters.pas $(BLOG)\BlogSchema.pas $(SRC)\CastaliaDataZeos.pas $(SRC)\CastaliaDatabase.pas $(SRC)\CastaliaData.pas $(SRC)\CastaliaQuery.pas
 	@if not exist $(DATABUILD)\nul mkdir $(DATABUILD)
-	$(DCC) -Q -N$(DATABUILD) -E$(DATABUILD) -U"$(SRC);$(DUNIT);$(ZEOSDIRS)" -I"$(SRC);$(ZEOS)" CastaliaDataTests.dpr
+	$(DCC) -Q -N$(DATABUILD) -E$(DATABUILD) -U"$(SRC);$(DUNIT);$(ZEOSDIRS);$(BLOG)" -I"$(SRC);$(ZEOS)" CastaliaDataTests.dpr
 
 test-data: $(DATABUILD)\CastaliaDataTests.exe
 	$(DATABUILD)\CastaliaDataTests.exe

@@ -1,0 +1,18 @@
+@extends('layouts.main')
+@section('title', 'Post')
+@section('body')
+@if(mode == 'edit')<h1>Edit post</h1>@endif
+@if(mode != 'edit')<h1>New post</h1>@endif
+<form class="stack" method="post" action="@if(mode == 'edit')/admin/posts/{{ post.id }}@endif@if(mode != 'edit')/admin/posts@endif">
+  {!! csrf_field !!}
+  <label for="t">Title</label>
+  <input id="t" type="text" name="title" value="{{ post.title }}" required>
+  @if(errors.title)<span class="err">{{ errors.title }}</span>@endif
+  <label for="b">Text</label>
+  <textarea id="b" name="body" required>{{ post.body }}</textarea>
+  @if(errors.body)<span class="err">{{ errors.body }}</span>@endif
+  <label><input type="checkbox" name="published" value="1" @if(post.published)checked@endif style="display:inline;width:auto"> Published</label>
+  <button>Save</button>
+</form>
+<p><a href="/admin">&larr; Back</a></p>
+@endsection

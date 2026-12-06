@@ -1,0 +1,20 @@
+@extends('layouts.main')
+@section('title', 'Admin')
+@section('body')
+<h1>Posts</h1>
+@if(notice)<p class="notice">{{ notice }}</p>@endif
+<p><a href="/admin/posts/new">New post</a></p>
+<table>
+  <tr><th>Title</th><th>Date</th><th>Status</th><th></th></tr>
+  @foreach(posts as post)
+  <tr>
+    <td><a href="/admin/posts/{{ post.id }}/edit">{{ post.title }}</a></td>
+    <td>{{ post.date }}</td>
+    <td>@if(post.published)published@endif @if(!post.published)draft@endif</td>
+    <td><form method="post" action="/admin/posts/{{ post.id }}/delete">{!! csrf_field !!}<button>Delete</button></form></td>
+  </tr>
+  @empty
+  <tr><td colspan="4">No posts yet.</td></tr>
+  @endforeach
+</table>
+@endsection
