@@ -1,6 +1,6 @@
 # Data layer (Phase 5)
 
-Status: **steps 1 and 2 built** (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, `CastaliaDataZeos`). Query tests in `tests/TestCastaliaQuery.pas` need no database; adapter tests in `tests/TestCastaliaDataAdapters.pas` run against SQLite and Firebird 2.5 (`make test-data`, below). Not built yet: models, migrations. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
+Status: **steps 1 to 3 built** (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, `CastaliaDataZeos`). Query tests in `tests/TestCastaliaQuery.pas` need no database; adapter tests in `tests/TestCastaliaDataAdapters.pas` run against SQLite and Firebird 2.5 (`make test-data`, below). Not built yet: models, migrations. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
 
 ## Goals and non-goals
 
@@ -16,6 +16,7 @@ Status: **steps 1 and 2 built** (`CastaliaData`, `CastaliaDataFake`, `CastaliaDa
 | `CastaliaData` | `IConnection`, `IResultSet`, `ITransaction`, `TDialect`, `EDataError`/`EQueryError`, `TCastaliaRow`/`TCastaliaRows`, `TRowsResultSet` | `CastaliaStrings` only (no DB components) |
 | `CastaliaQuery` | `IQuery`, `TQueryBuilder`, SQL generation per dialect | `CastaliaData` |
 | `CastaliaDataZeos` (built) | `ConnectSQLite(file, lib)`, `ConnectFirebird(host, db, user, password)`; ZDbc layer only, no `TDataSet` | Zeos 7.2.4 |
+| `CastaliaDatabase` (built) | per-request connection factory: `AddDatabase`, `UseDatabase`, `Database(Req.Scope)` | `CastaliaContainer`, `CastaliaData` |
 | `CastaliaDataFake` | `TFakeConnection` recording SQL and returning canned rows (tests) | `CastaliaData` |
 | `CastaliaDataGlass` | `RowsToGlass`/`RowToGlass`: rows to a `TGlassValue` list/map for `@foreach` | `CastaliaData`, `CastaliaGlassBead` |
 
@@ -69,13 +70,25 @@ Decisions:
 - **No `LastInsertId`.** It does not exist on Firebird. `Insert` uses `RETURNING id` (Firebird 2.1+, SQLite 3.35+) and returns the key; the dialect knows the syntax.
 - **Errors:** `EDataError` (not `EDatabaseError`, which is `DB`'s) with `SqlState`/`ErrorCode` and the SQL text (never the params, which may hold passwords). The 500 page already hides details unless `Debug` is on.
 
-## Lifetime and threads
+## Lifetime and threads (built: `CastaliaDatabase`)
 
-Indy runs one thread per connection and a DB connection is not thread safe, so:
+Indy runs one thread per connection and a DB connection is not thread safe, so each request gets its own:
 
-- Register an `IConnectionFactory` (singleton) in the container; a `scoped` factory resolves one `IConnection` per request through `Req.Scope`, opened lazily on first use and closed with the scope.
-- v1 opens a connection per request. A pool is an optimisation behind the same factory interface, so nothing above it changes. Firebird connect cost is the thing to measure before building it.
-- `IConnection` has no shared mutable state of its own; the factory guards its configuration with a `TCriticalSection` if it ever becomes mutable.
+```pascal
+// startup, before App.Start
+AddZeosDatabase(App.Container, Config);       // db.driver, db.database, db.host, db.user, db.password, db.library
+// or, for any other adapter:  AddDatabase(App.Container, MyApp.OpenDb);   // function: IConnection of object
+
+// in a controller / handler
+Db := Database(Req.Scope);
+Rows := Table(Db, 'posts').Get;
+```
+
+- `IConnection` is registered as a **scoped** service, so it is opened lazily on the first `Database(...)` call of a request (requests that never touch the database never connect) and closed when the request's scope is freed. `IConnectionFactory` is also registered, for code that needs a connection outside a request (a migration run, a background job): `Container.Require(IConnectionFactory, F); Db := F.Open;`.
+- `AddZeosDatabase` reads the settings once at registration and raises `EDataError` right away for a missing or unknown `db.driver` or a missing `db.database`, so a typo shows at startup. Each key can be overridden by its `CASTALIA_` variable (`CASTALIA_DB_PASSWORD`). Connection failures show up on the first request that needs one.
+- v1 opens a new connection per request. A pool would be another `TConnectionFactory` behind the same registration; measure Firebird connect time before building it. Firebird connect cost is the thing to check.
+- Never keep a connection beyond the request. D7 gotcha: an interface returned by a function call whose result you ignore stays alive until the end of the procedure, so `Database(Req.Scope);` as a statement can delay closing; assign it to a variable.
+- SQLite `:memory:` is one private database per connection, so under this factory each request sees an empty database. Use a file for anything shared.
 
 ## Query builder
 
@@ -126,7 +139,7 @@ Open point: Firebird upper-cases unquoted names. The proposal is that migrations
 
 1. ~~`CastaliaData` + `TFakeConnection` + `CastaliaQuery` with the SQL-generation tests (no DB needed).~~ Done.
 2. ~~`CastaliaDataZeos` with SQLite tests, then Firebird.~~ Done.
-3. `Req.Scope` factory registration and a small example (`examples/blog` skeleton).
+3. ~~`Req.Scope` factory registration~~ Done. Next: a small example (`examples/blog` skeleton).
 4. Models, then migrations (`make:migration`, `migrate`, `migrate:rollback`).
 
 ## Zeos adapter notes
@@ -136,4 +149,4 @@ Open point: Firebird upper-cases unquoted names. The proposal is that migrations
 - **No `RETURNING` on SQLite.** That DLL is far older than 3.35, so for SQLite `Insert` runs the INSERT and then `SELECT last_insert_rowid()` (the key must be the `INTEGER PRIMARY KEY`), or returns the key the caller passed. Firebird uses `RETURNING`.
 - **Firebird:** `fbclient.dll` (32-bit) must be on the path. Text is UTF-8 (`codepage=UTF8`), field names come back lower-cased, `NUMERIC/DECIMAL` arrive as `Double`, booleans bind as 0/1.
 - **Running the adapter tests:** `make test-data` in `tests\` builds `build\data\CastaliaDataTests.exe`. It always runs the SQLite suite. Set `CASTALIA_FB_DB` (server-side path of an existing UTF-8 database; plus `CASTALIA_FB_HOST`, `CASTALIA_FB_USER`, `CASTALIA_FB_PASSWORD`) to run the same 11 tests on Firebird 2.5. The tests create and drop one table, `CASTALIA_T`.
-- **Still open:** one connection per request is not wrapped in a container factory yet (`IConnectionFactory` and the scoped registration), and nothing pools connections.
+- **Still open:** nothing pools connections.

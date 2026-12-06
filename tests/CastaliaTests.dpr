@@ -10,6 +10,7 @@ uses
   TextTestRunner,
   TestCastaliaStrings in 'TestCastaliaStrings.pas',
   TestCastaliaQuery in 'TestCastaliaQuery.pas',
+  TestCastaliaDatabase in 'TestCastaliaDatabase.pas',
   TestCastaliaPipeline in 'TestCastaliaPipeline.pas',
   TestCastaliaUploads in 'TestCastaliaUploads.pas',
   TestCastaliaServer in 'TestCastaliaServer.pas',

@@ -14,6 +14,7 @@ interface
 
 uses
   SysUtils, Variants, TestFramework, CastaliaStrings, CastaliaData,
+  Classes, CastaliaConfig, CastaliaContainer, CastaliaDatabase,
   CastaliaQuery, CastaliaDataZeos;
 
 type
@@ -40,6 +41,17 @@ type
   TSqliteAdapterTests = class(TAdapterTests)
   protected
     function Connect: IConnection; override;
+  end;
+
+  { The config-driven factory, end to end through a container scope. }
+  TZeosFactoryTests = class(TTestCase)
+  private
+    function MakeConfig(const ADriver, ADatabase: string): TCastaliaConfig;
+  published
+    procedure PerRequestConnectionFromConfig;
+    procedure ScopesDoNotShareAMemoryDatabase;
+    procedure UnknownDriverRaisesAtRegistration;
+    procedure MissingDatabaseRaisesAtRegistration;
   end;
 
   TFirebirdAdapterTests = class(TAdapterTests)
@@ -278,8 +290,118 @@ begin
     Env('CASTALIA_FB_PASSWORD', 'masterkey'));
 end;
 
+{ ---- factory ---- }
+
+function TZeosFactoryTests.MakeConfig(const ADriver, ADatabase: string): TCastaliaConfig;
+begin
+  Result := TCastaliaConfig.Create;
+  Result.SetValue('db.driver', ADriver);
+  Result.SetValue('db.database', ADatabase);
+  Result.SetValue('db.library', SqliteLibrary);
+end;
+
+procedure TZeosFactoryTests.PerRequestConnectionFromConfig;
+var
+  Config: TCastaliaConfig;
+  Container: TCastaliaContainer;
+  Scope: TCastaliaScope;
+  Db: IConnection;
+begin
+  Config := MakeConfig('SQLite', ':memory:');
+  Container := TCastaliaContainer.Create;
+  try
+    AddZeosDatabase(Container, Config);
+    Scope := TCastaliaScope.Create(Container);
+    try
+      Db := Database(Scope);
+      Db.Execute('create table t (id integer not null primary key)', []);
+      Table(Db, 't').InsertNoKey(['id', 1]);
+      CheckEquals(1, Table(Db, 't').Count);
+      Check(Db = Database(Scope), 'same scope, same connection');
+      Db := nil;
+    finally
+      Scope.Free;
+    end;
+  finally
+    Container.Free;
+    Config.Free;
+  end;
+end;
+
+procedure TZeosFactoryTests.ScopesDoNotShareAMemoryDatabase;
+var
+  Config: TCastaliaConfig;
+  Container: TCastaliaContainer;
+  S1, S2: TCastaliaScope;
+  A, B: IConnection;
+begin
+  Config := MakeConfig('sqlite', ':memory:');
+  Container := TCastaliaContainer.Create;
+  try
+    AddZeosDatabase(Container, Config);
+    S1 := TCastaliaScope.Create(Container);
+    S2 := TCastaliaScope.Create(Container);
+    try
+      A := Database(S1);
+      B := Database(S2);
+      A.Execute('create table t (id integer)', []);
+      { a second table with the same name works only if B is a different database }
+      B.Execute('create table t (id integer)', []);
+      A := nil;
+      B := nil;
+    finally
+      S1.Free;
+      S2.Free;
+    end;
+  finally
+    Container.Free;
+    Config.Free;
+  end;
+end;
+
+procedure TZeosFactoryTests.UnknownDriverRaisesAtRegistration;
+var
+  Config: TCastaliaConfig;
+  Container: TCastaliaContainer;
+begin
+  Config := MakeConfig('oracle', 'x');
+  Container := TCastaliaContainer.Create;
+  try
+    try
+      AddZeosDatabase(Container, Config);
+      Fail('unknown driver must raise');
+    except
+      on EDataError do ;
+    end;
+  finally
+    Container.Free;
+    Config.Free;
+  end;
+end;
+
+procedure TZeosFactoryTests.MissingDatabaseRaisesAtRegistration;
+var
+  Config: TCastaliaConfig;
+  Container: TCastaliaContainer;
+begin
+  Config := MakeConfig('sqlite', '');
+  Container := TCastaliaContainer.Create;
+  try
+    try
+      AddZeosDatabase(Container, Config);
+      Fail('missing database must raise');
+    except
+      on EDataError do ;
+    end;
+  finally
+    Container.Free;
+    Config.Free;
+  end;
+end;
+
 initialization
   RegisterTest(TSqliteAdapterTests.Suite);
+  RegisterTest(TZeosFactoryTests.Suite);
   if GetEnvironmentVariable('CASTALIA_FB_DB') <> '' then
     RegisterTest(TFirebirdAdapterTests.Suite);
 

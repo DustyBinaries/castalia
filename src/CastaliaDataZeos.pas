@@ -18,8 +18,8 @@ unit CastaliaDataZeos;
 interface
 
 uses
-  SysUtils, Classes, Variants, CastaliaStrings, CastaliaData,
-  ZDbcIntfs;
+  SysUtils, Classes, Variants, CastaliaStrings, CastaliaData, CastaliaConfig,
+  CastaliaContainer, CastaliaDatabase, ZDbcIntfs;
 
 { ':memory:' or a file name. }
 function ConnectSQLite(const AFileName: string; const ALibrary: string = ''): IConnection;
@@ -27,6 +27,22 @@ function ConnectSQLite(const AFileName: string; const ALibrary: string = ''): IC
 { AHost may be '' for a local server through the default protocol. }
 function ConnectFirebird(const AHost, ADatabase, AUser, APassword: string;
   const ALibrary: string = ''): IConnection;
+
+{ Opens a connection from config keys (each can be overridden by its CASTALIA_ variable,
+  e.g. CASTALIA_DB_PASSWORD):
+    db.driver    sqlite | firebird            (required)
+    db.database  file name, or ':memory:' for SQLite; server-side path for Firebird
+    db.host      Firebird server (default localhost)
+    db.user, db.password   Firebird login
+    db.library   full path of the native client library (optional)
+  Raises EDataError for a missing or unknown driver. }
+function ConnectFromConfig(AConfig: TCastaliaConfig): IConnection;
+
+{ Registers the per-request connection factory built from the same config keys. The
+  settings are read now, so later config changes do not affect it. Unknown settings
+  fail at the first connection, not here, except a missing/unknown db.driver, which
+  raises immediately so a typo shows at startup. }
+procedure AddZeosDatabase(AContainer: TCastaliaContainer; AConfig: TCastaliaConfig);
 
 implementation
 
@@ -361,6 +377,64 @@ begin
   if FDone then raise EDataError.Create('Transaction already finished');
   FDone := True;
   FOwner.Finish(False);
+end;
+
+{ ---- config ---- }
+
+type
+  TZeosSettings = record
+    Driver, Database, Host, User, Password, Library_: string;
+  end;
+
+  TConfigConnectionFactory = class(TConnectionFactory)
+  private
+    FSettings: TZeosSettings;
+  public
+    constructor Create(const ASettings: TZeosSettings);
+    function Open: IConnection; override;
+  end;
+
+function ReadSettings(AConfig: TCastaliaConfig): TZeosSettings;
+begin
+  Result.Driver := LowerCase(Trim(AConfig.Get('db.driver')));
+  Result.Database := AConfig.Get('db.database');
+  Result.Host := AConfig.Get('db.host');
+  Result.User := AConfig.Get('db.user');
+  Result.Password := AConfig.Get('db.password');
+  Result.Library_ := AConfig.Get('db.library');
+  if (Result.Driver <> 'sqlite') and (Result.Driver <> 'firebird') then
+    raise EDataError.Create('db.driver must be sqlite or firebird');
+  if Result.Database = '' then
+    raise EDataError.Create('db.database is not set');
+end;
+
+function OpenSettings(const S: TZeosSettings): IConnection;
+begin
+  if S.Driver = 'sqlite' then
+    Result := ConnectSQLite(S.Database, S.Library_)
+  else
+    Result := ConnectFirebird(S.Host, S.Database, S.User, S.Password, S.Library_);
+end;
+
+function ConnectFromConfig(AConfig: TCastaliaConfig): IConnection;
+begin
+  Result := OpenSettings(ReadSettings(AConfig));
+end;
+
+constructor TConfigConnectionFactory.Create(const ASettings: TZeosSettings);
+begin
+  inherited Create;
+  FSettings := ASettings;
+end;
+
+function TConfigConnectionFactory.Open: IConnection;
+begin
+  Result := OpenSettings(FSettings);
+end;
+
+procedure AddZeosDatabase(AContainer: TCastaliaContainer; AConfig: TCastaliaConfig);
+begin
+  UseDatabase(AContainer, TConfigConnectionFactory.Create(ReadSettings(AConfig)));
 end;
 
 end.
