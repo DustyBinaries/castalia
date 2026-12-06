@@ -28,6 +28,9 @@ all three. Direct TLS with `App.EnableTls` is fine for an intranet.
 
 ## 1. Build
 
+The full recipe (release flags, a clean staging folder, checking the package, updating) is in
+[`packaging.md`](packaging.md); this is the summary.
+
 Compile with Delphi 7's `dcc32` (`magister build`, or `make` in the example). Ship the
 release build from `build\` together with:
 

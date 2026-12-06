@@ -11,6 +11,8 @@ The version number lives in `src/CastaliaVersion.pas`.
 
 - `CastaliaDates`: `UtcNow`, `UnixNow`, Unix conversions, `HttpDate`/`TryParseHttpDate`,
   `FormatIso8601Utc`/`TryParseIso8601`; `docs/dates.md`.
+- `docs/packaging.md`: packaging an app with its views, static files and DLLs, and installing and
+  updating it.
 - CI: `scripts/ci.ps1` (clean build with Delphi 7, DUnit suite, optional extended checks) and a
   GitHub Actions workflow for a self-hosted runner; `docs/ci.md`.
 - `docs/deployment.md`: running as a Windows Service behind nginx or Caddy, settings to review,
