@@ -7,6 +7,7 @@ program Magister;
 uses
   Classes,
   SysUtils,
+  CastaliaVersion in '..\src\CastaliaVersion.pas',
   MagisterGenerators in 'MagisterGenerators.pas',
   MagisterProject in 'MagisterProject.pas',
   MagisterCommands in 'MagisterCommands.pas';

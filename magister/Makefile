@@ -11,7 +11,7 @@ DCCFLAGS  = -Q -N$(BUILD) -E$(BUILD)
 
 all: $(BUILD)\Magister.exe
 
-$(BUILD)\Magister.exe: Magister.dpr MagisterCommands.pas MagisterGenerators.pas MagisterProject.pas
+$(BUILD)\Magister.exe: Magister.dpr MagisterCommands.pas MagisterGenerators.pas MagisterProject.pas ..\src\CastaliaVersion.pas
 	@if not exist $(BUILD)\nul mkdir $(BUILD)
 	$(DCC) $(DCCFLAGS) Magister.dpr
 

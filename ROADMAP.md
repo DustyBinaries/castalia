@@ -95,8 +95,8 @@ First-party muses make good dogfooding: Auth, Mailer, Admin scaffolding, OpenAPI
 
 ## Phase 9: Docs and 1.0
 - [x] `README.md` with an overview and a minimal example per feature
-- [ ] Documentation site (rendered with Glass Bead itself), a "Getting Started" tutorial, and a skeleton repo
-- [ ] Semantic versioning, changelog, and a published compatibility matrix per Delphi version
+- [x] Documentation site, "Getting Started" tutorial and skeleton repo: dropped as a separate site. The docs stay as Markdown in `docs/`, which GitHub already renders well; `magister new` is the skeleton
+- [x] Semantic versioning, changelog, and a published compatibility matrix per Delphi version (`src/CastaliaVersion.pas`, `magister --version`, `CHANGELOG.md`, README "Compatibility" and "Versioning"; Delphi 7 is the only row)
 
 ---
 

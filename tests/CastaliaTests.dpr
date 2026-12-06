@@ -51,6 +51,7 @@ uses
   TestUsersApi in 'TestUsersApi.pas',
   TestMagister in 'TestMagister.pas',
   CastaliaRouteList in '..\src\CastaliaRouteList.pas',
+  CastaliaVersion in '..\src\CastaliaVersion.pas',
   MagisterGenerators in '..\magister\MagisterGenerators.pas',
   MagisterProject in '..\magister\MagisterProject.pas',
   MagisterCommands in '..\magister\MagisterCommands.pas',

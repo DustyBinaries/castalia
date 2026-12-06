@@ -9,7 +9,7 @@ interface
 
 uses
   Classes, SysUtils, Windows, TestFramework, CastaliaHttp, CastaliaRouter, CastaliaController,
-  CastaliaRouteList, MagisterGenerators, MagisterProject, MagisterCommands;
+  CastaliaRouteList, CastaliaVersion, MagisterGenerators, MagisterProject, MagisterCommands;
 
 type
   TListedController = class(TCastaliaController)
@@ -695,7 +695,10 @@ procedure TTestMakeController.UnknownCommandAndHelp;
 begin
   CheckEquals(2, Run('frobnicate'));
   Check(Pos('Unknown command', FOut.Text) > 0);
+  CheckEquals(0, Run('--version'));
+  CheckEquals('Castalia ' + CastaliaRelease, Trim(FOut.Text));
   CheckEquals(0, Run('help'));
+  Check(Pos(CastaliaRelease, FOut.Text) > 0, 'help shows the version');
   Check(Pos('route:list', FOut.Text) > 0);
   Check(Pos('make:controller', FOut.Text) > 0);
   Check(Pos('make:middleware', FOut.Text) > 0);

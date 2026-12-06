@@ -12,13 +12,14 @@ App.Start;
 ```
 
 > **Status.** Early. Castalia targets **Delphi 7 on Windows only**: newer Delphi versions are
-> not supported and `Castalia.inc` stops the build with a message. Phases 0 to 6 of the
+> not supported and `Castalia.inc` stops the build with a message. Phases 0 to 8 of the
 > [roadmap](ROADMAP.md) are built (HTTP kernel, router, sessions, auth, validation, Glass Bead
-> templates, Magister, the data layer); plugins ("Muses"), caching, mail and queues are not.
+> templates, Magister, the data layer, caching, mail, queues, compile-time Muses, TLS, logging and
+> metrics); runtime plugins and CI are not. See the [changelog](CHANGELOG.md).
 
 ## Contents
 
-- [Requirements](#requirements)
+- [Requirements](#requirements) · [Compatibility](#compatibility)
 - [Quick start](#quick-start)
 - [Features](#features): [routing](#routing-and-middleware) · [controllers](#controllers) ·
   [validation](#validation) · [config](#configuration) · [container](#service-container) ·
@@ -26,7 +27,8 @@ App.Start;
   [templates](#glass-bead-templates) · [static files](#static-files) · [uploads](#uploads) ·
   [database](#database) · [models](#models) · [migrations](#migrations-and-seeders) ·
   [Magister](#magister-cli) · [service](#windows-service) · [testing](#testing)
-- [Examples](#examples) · [Documentation](#documentation) · [Project layout](#project-layout)
+- [Examples](#examples) · [Documentation](#documentation) · [Versioning](#versioning) ·
+  [Project layout](#project-layout)
 
 ## Requirements
 
@@ -39,6 +41,15 @@ App.Start;
 
 The build scripts read `%COMPONENTES%` (Indy under `%COMPONENTES%\Indy10`, json4delphi and
 `ACBr.inc` under `%COMPONENTES%\ACBr`). See [`CLAUDE.md`](CLAUDE.md) for the details and gotchas.
+
+### Compatibility
+
+| Castalia | Delphi | Indy 10 | Zeos | OpenSSL (TLS) | SQLite | Firebird |
+|----------|--------|---------|------|---------------|--------|----------|
+| 0.1.x    | 7 (only) | recent revision | 7.2.4 | 1.0.x, 32-bit DLLs | 32-bit `sqlite3.dll` | 2.5 |
+
+Other Delphi versions are refused by `Castalia.inc`. Zeos, OpenSSL, SQLite and Firebird are only
+needed for the features that use them. A new row is added when a release changes this table.
 
 ## Quick start
 
@@ -367,6 +378,20 @@ Use `TFakeConnection` (`CastaliaDataFake`) to test code that talks to the databa
 source of truth and tracks what is done. [`CLAUDE.md`](CLAUDE.md) holds build instructions, unit
 by unit architecture notes and the Delphi 7 constraints, which are worth reading before you
 contribute.
+
+## Versioning
+
+Castalia follows [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`, recorded in
+`src/CastaliaVersion.pas` (`magister --version` prints it) and in [`CHANGELOG.md`](CHANGELOG.md).
+Releases are git tags named `vMAJOR.MINOR.PATCH`.
+
+- **Before 1.0** the API is not stable. A MINOR release may contain breaking changes, and the
+  changelog lists them under "Changed" or "Removed". A PATCH release only fixes bugs.
+- **From 1.0** a breaking change to the public API (published unit interfaces, config keys,
+  Magister commands and generated code, the `Name=Value` header and `TCString` conventions)
+  needs a MAJOR release, new features a MINOR release, fixes a PATCH release.
+- Not part of the public API: anything in a unit's `implementation` section, test units,
+  and the `examples/`.
 
 ## Project layout
 

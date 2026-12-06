@@ -8,10 +8,7 @@ unit MagisterCommands;
 interface
 
 uses
-  Classes, SysUtils, Windows, IniFiles, MagisterGenerators, MagisterProject;
-
-const
-  MagisterVersion = '0.1';
+  Classes, SysUtils, Windows, IniFiles, CastaliaVersion, MagisterGenerators, MagisterProject;
 
 { Dispatches AArgs[0] ('route:list', 'make:controller', 'help', ...). }
 function RunCommand(AArgs, AOut: TStrings): Integer;
@@ -94,7 +91,7 @@ const
 
 procedure Usage(AOut: TStrings);
 begin
-  AOut.Add('Magister ' + MagisterVersion + ' - the Castalia command line');
+  AOut.Add('Magister ' + CastaliaRelease + ' - the Castalia command line');
   AOut.Add('');
   AOut.Add('Usage: magister <command> [arguments]');
   AOut.Add('');
@@ -1515,6 +1512,13 @@ begin
      SameText(AArgs[0], '-h') then
   begin
     Usage(AOut);
+    Result := 0;
+    Exit;
+  end;
+  if SameText(AArgs[0], 'version') or SameText(AArgs[0], '--version') or
+     SameText(AArgs[0], '-v') then
+  begin
+    AOut.Add('Castalia ' + CastaliaRelease);
     Result := 0;
     Exit;
   end;
