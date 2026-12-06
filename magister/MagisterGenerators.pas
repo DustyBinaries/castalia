@@ -62,6 +62,16 @@ function MigrationSource(const ABase, AStamp: string): string;
 { The line to paste next to the other Migrator.Add calls. }
 function MigrationRegistration(const ABase: string): string;
 
+{ Seeders (CastaliaSeed). 'post', 'PostSeeder' and 'TPostSeeder' all give the base
+  'Post'; the unit is PostSeeder, the class TPostSeeder, and the name the runner
+  knows it by (db:seed --class=) is PostSeeder. }
+function SeederBaseName(const AInput: string): string;
+function SeederUnitName(const ABase: string): string;      { 'PostSeeder' }
+function SeederClassName(const ABase: string): string;     { 'TPostSeeder' }
+function SeederSource(const ABase: string): string;
+{ The line to paste next to the other Seeds.Add calls. }
+function SeederRegistration(const ABase: string): string;
+
 { Parses a field list such as 'name:string,age:int,active:bool' into AFields as
   PropertyName=DelphiType lines ('Name=TCString', 'Age=Integer', 'Active=Boolean').
   A field without a type is a string. Types: string/str/text, int/integer,
@@ -101,6 +111,7 @@ const
   MiddlewareSuffix = 'Middleware';
   ModelSuffix = 'Model';
   MigrationSuffix = 'Migration';
+  SeederSuffix = 'Seeder';
 
 function IsValidIdentifier(const S: string): Boolean;
 var
@@ -463,6 +474,58 @@ begin
     'procedure ' + C + '.Down(ASchema: TSchema);' + CRLF +
     'begin' + CRLF +
     '  { ASchema.DropTable(''things''); }' + CRLF +
+    'end;' + CRLF + CRLF +
+    'end.' + CRLF;
+end;
+
+function SeederBaseName(const AInput: string): string;
+begin
+  Result := BaseNameWithSuffix(AInput, SeederSuffix, 'seeder');
+end;
+
+function SeederUnitName(const ABase: string): string;
+begin
+  Result := ABase + SeederSuffix;
+end;
+
+function SeederClassName(const ABase: string): string;
+begin
+  Result := 'T' + ABase + SeederSuffix;
+end;
+
+function SeederRegistration(const ABase: string): string;
+begin
+  Result := 'Seeds.Add(' + SeederClassName(ABase) + '.Create);';
+end;
+
+function SeederSource(const ABase: string): string;
+var
+  C: string;
+begin
+  C := SeederClassName(ABase);
+  Result :=
+    'unit ' + SeederUnitName(ABase) + ';' + CRLF + CRLF +
+    '{ A seeder fills tables with starter rows. It leaves no history, so write Run to be' + CRLF +
+    '  repeatable: look a row up before inserting it. Seeders run in the order they were' + CRLF +
+    '  added with Seeds.Add(' + C + '.Create), each in its own transaction. }' + CRLF + CRLF +
+    'interface' + CRLF + CRLF +
+    'uses' + CRLF +
+    '  CastaliaStrings, CastaliaData, CastaliaQuery, CastaliaSeed;' + CRLF + CRLF +
+    'type' + CRLF +
+    '  ' + C + ' = class(TSeeder)' + CRLF +
+    '  public' + CRLF +
+    '    function Name: TCString; override;' + CRLF +
+    '    procedure Run(const ADb: IConnection); override;' + CRLF +
+    '  end;' + CRLF + CRLF +
+    'implementation' + CRLF + CRLF +
+    'function ' + C + '.Name: TCString;' + CRLF +
+    'begin' + CRLF +
+    '  Result := ''' + ABase + SeederSuffix + ''';' + CRLF +
+    'end;' + CRLF + CRLF +
+    'procedure ' + C + '.Run(const ADb: IConnection);' + CRLF +
+    'begin' + CRLF +
+    '  { if not Table(ADb, ''things'').Where(''name'', ''first'').Exists then' + CRLF +
+    '      Table(ADb, ''things'').Insert([''name'', ''first'']); }' + CRLF +
     'end;' + CRLF + CRLF +
     'end.' + CRLF;
 end;

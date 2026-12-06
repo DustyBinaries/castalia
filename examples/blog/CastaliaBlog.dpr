@@ -29,11 +29,13 @@ uses
   CastaliaData in '..\..\src\CastaliaData.pas',
   CastaliaDatabase in '..\..\src\CastaliaDatabase.pas',
   CastaliaMigrate in '..\..\src\CastaliaMigrate.pas',
+  CastaliaSeed in '..\..\src\CastaliaSeed.pas',
   CastaliaDataZeos in '..\..\src\CastaliaDataZeos.pas',
   CastaliaApp in '..\..\src\CastaliaApp.pas',
   CastaliaRouteList in '..\..\src\CastaliaRouteList.pas',
   BlogText in 'BlogText.pas',
   BlogMigrations in 'BlogMigrations.pas',
+  BlogSeeders in 'BlogSeeders.pas',
   BlogView in 'BlogView.pas',
   BlogAuth in 'BlogAuth.pas',
   BlogPost in 'BlogPost.pas',
@@ -50,6 +52,7 @@ var
   Scope: TCastaliaScope;
   Db: IConnection;
   Migrator: TMigrator;
+  Seeds: TSeederRunner;
   MigLog: TStringList;
   Handled: Boolean;
   Port: Integer;
@@ -61,6 +64,7 @@ begin
   Auth := nil;
   Views := nil;
   Migrator := nil;
+  Seeds := nil;
   Handled := False;
   try
     Config.LoadFromFile('blog.ini');                    { optional }
@@ -85,7 +89,10 @@ begin
       Db := Database(Scope);
       Migrator := TMigrator.Create(Db);
       RegisterBlogMigrations(Migrator);
+      Seeds := TSeederRunner.Create(Db);
+      RegisterBlogSeeders(Seeds);
       Handled := RunMigrationCommand(Migrator);   { -castalia-migrate[-rollback|-status] }
+      if not Handled then Handled := RunSeedCommand(Seeds);   { -castalia-seed[=Name] }
       if not Handled then
         if Config.GetBool('db.auto_migrate', True) then      { CASTALIA_DB_AUTO_MIGRATE }
         begin
@@ -98,8 +105,15 @@ begin
             Migrator.Log := nil;
             MigLog.Free;
           end;
+          if Config.GetBool('db.auto_seed', False) then         { CASTALIA_DB_AUTO_SEED }
+          begin
+            Seeds.Run;
+            WriteLn('Seeders run.');
+          end;
         end;
     finally
+      Seeds.Free;
+      Seeds := nil;
       Migrator.Free;
       Migrator := nil;
       Db := nil;

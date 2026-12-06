@@ -36,6 +36,14 @@ function CmdMakeModel(AArgs, AOut: TStrings): Integer;
   same name. }
 function CmdMakeMigration(AArgs, AOut: TStrings): Integer;
 
+{ make:seeder <Name> [--dir=<folder>] [--force]
+  Writes <folder>\<Name>Seeder.pas: a TSeeder stub (see CastaliaSeed). }
+function CmdMakeSeeder(AArgs, AOut: TStrings): Integer;
+
+{ db:seed [--class=Name] [app.exe]: runs the app with -castalia-seed[=Name] (the app
+  must call RunSeedCommand, see CastaliaSeed) and shows what it prints. }
+function CmdDbSeed(AArgs, AOut: TStrings): Integer;
+
 { migrate | migrate:rollback [--steps=N] | migrate:status, each with an optional
   <app.exe>: run the app with -castalia-migrate, -castalia-migrate-rollback[=N] or
   -castalia-migrate-status (see CastaliaMigrate; the app must call
@@ -61,7 +69,7 @@ function ExtractRouteTable(AOutput, ATable: TStrings): Boolean;
 implementation
 
 type
-  TUnitKind = (ukController, ukMiddleware, ukModel, ukMigration);
+  TUnitKind = (ukController, ukMiddleware, ukModel, ukMigration, ukSeeder);
 
 const
   CRLF = #13#10;
@@ -81,6 +89,8 @@ begin
   AOut.Add('  make:middleware <Name> [options]  generate a middleware unit (--dir, --force)');
   AOut.Add('  make:model <Name> [options]       generate a model unit (--fields=name:string,age:int, --dir, --force)');
   AOut.Add('  make:migration <name> [options]   generate a migration unit (--dir, --force)');
+  AOut.Add('  make:seeder <Name> [options]      generate a seeder unit (--dir, --force)');
+  AOut.Add('  db:seed [--class=Name] [app.exe]  run the app''s seeders (all, or one)');
   AOut.Add('  migrate [app.exe]               apply pending migrations (the app runs them)');
   AOut.Add('  migrate:rollback [--steps=N] [app.exe]   undo the last N batches (default 1)');
   AOut.Add('  migrate:status [app.exe]        list migrations, applied or pending');
@@ -135,6 +145,7 @@ begin
     ukMiddleware: Kind := 'middleware';
     ukModel: Kind := 'model';
     ukMigration: Kind := 'migration';
+    ukSeeder: Kind := 'seeder';
   else
     Kind := 'controller';
   end;
@@ -174,6 +185,7 @@ begin
       ukMiddleware: Base := MiddlewareBaseName(Name);
       ukModel: Base := ModelBaseName(Name);
       ukMigration: Base := MigrationBaseName(Name);
+      ukSeeder: Base := SeederBaseName(Name);
     else
       Base := ControllerBaseName(Name);
     end;
@@ -210,6 +222,14 @@ begin
         Hint := 'Add ' + UnitName + ' to the uses clause and register it with the others:' + CRLF +
           MigrationRegistration(Base) + CRLF +
           'then run it with: magister migrate';
+      end;
+    ukSeeder:
+      begin
+        UnitName := SeederUnitName(Base);
+        Source := SeederSource(Base);
+        Hint := 'Add ' + UnitName + ' to the uses clause and register it with the others:' + CRLF +
+          SeederRegistration(Base) + CRLF +
+          'then run it with: magister db:seed --class=' + SeederUnitName(Base);
       end;
     ukModel:
       begin
@@ -443,9 +463,18 @@ begin
   Result := MakeUnit('make:migration', ukMigration, AArgs, AOut);
 end;
 
+function IsPlainName(const S: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := S <> '';
+  for I := 1 to Length(S) do
+    if not (S[I] in ['A'..'Z', 'a'..'z', '0'..'9', '_']) then Result := False;
+end;
+
 { Runs the app with ASwitch and relays its output; AArgs holds at most the app path
   (and --steps=N when ASteps is allowed). }
-function RunAppSwitch(const ACmd, ASwitch: string; AAllowSteps: Boolean;
+function RunAppSwitch(const ACmd, ASwitch, AOption: string;
   AArgs, AOut: TStrings): Integer;
 var
   I: Integer;
@@ -459,7 +488,9 @@ begin
   for I := 0 to AArgs.Count - 1 do
     if SplitFlag(AArgs[I], Flag, Value) then
     begin
-      if AAllowSteps and (Flag = '--steps') and (StrToIntDef(Value, 0) > 0) then
+      if (AOption <> '') and (Flag = AOption) and
+         ((AOption = '--steps') and (StrToIntDef(Value, 0) > 0) or
+          (AOption = '--class') and IsPlainName(Value)) then
         Switch := ASwitch + '=' + Value
       else
       begin
@@ -500,8 +531,16 @@ begin
       if Raw.Count = 0 then
       begin
         AOut.Add(ACmd + ': ' + ExtractFileName(Exe) + ' failed (exit code ' + IntToStr(Code) + ').');
-        AOut.Add('Add this after the migrations are registered and before App.Start:');
-        AOut.Add('  if RunMigrationCommand(Migrator) then Exit;   // unit CastaliaMigrate');
+        if Pos('db:', ACmd) = 1 then
+        begin
+          AOut.Add('Add this after the seeders are registered and before App.Start:');
+          AOut.Add('  if RunSeedCommand(Seeds) then Exit;   // unit CastaliaSeed');
+        end
+        else
+        begin
+          AOut.Add('Add this after the migrations are registered and before App.Start:');
+          AOut.Add('  if RunMigrationCommand(Migrator) then Exit;   // unit CastaliaMigrate');
+        end;
       end;
     end;
   finally
@@ -511,17 +550,27 @@ end;
 
 function CmdMigrate(AArgs, AOut: TStrings): Integer;
 begin
-  Result := RunAppSwitch('migrate', 'castalia-migrate', False, AArgs, AOut);
+  Result := RunAppSwitch('migrate', 'castalia-migrate', '', AArgs, AOut);
 end;
 
 function CmdMigrateRollback(AArgs, AOut: TStrings): Integer;
 begin
-  Result := RunAppSwitch('migrate:rollback', 'castalia-migrate-rollback', True, AArgs, AOut);
+  Result := RunAppSwitch('migrate:rollback', 'castalia-migrate-rollback', '--steps', AArgs, AOut);
 end;
 
 function CmdMigrateStatus(AArgs, AOut: TStrings): Integer;
 begin
-  Result := RunAppSwitch('migrate:status', 'castalia-migrate-status', False, AArgs, AOut);
+  Result := RunAppSwitch('migrate:status', 'castalia-migrate-status', '', AArgs, AOut)
+end;
+
+function CmdMakeSeeder(AArgs, AOut: TStrings): Integer;
+begin
+  Result := MakeUnit('make:seeder', ukSeeder, AArgs, AOut);
+end;
+
+function CmdDbSeed(AArgs, AOut: TStrings): Integer;
+begin
+  Result := RunAppSwitch('db:seed', 'castalia-seed', '--class', AArgs, AOut);
 end;
 
 function RunCommand(AArgs, AOut: TStrings): Integer;
@@ -547,6 +596,8 @@ begin
     else if Cmd = 'migrate' then Result := CmdMigrate(Rest, AOut)
     else if Cmd = 'migrate:rollback' then Result := CmdMigrateRollback(Rest, AOut)
     else if Cmd = 'migrate:status' then Result := CmdMigrateStatus(Rest, AOut)
+    else if Cmd = 'make:seeder' then Result := CmdMakeSeeder(Rest, AOut)
+    else if Cmd = 'db:seed' then Result := CmdDbSeed(Rest, AOut)
     else if Cmd = 'route:list' then Result := CmdRouteList(Rest, AOut)
     else
     begin

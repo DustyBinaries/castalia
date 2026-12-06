@@ -20,7 +20,7 @@ DCCFLAGS  = -Q -N$(BUILD) -E$(BUILD) -U"$(SRC);$(INDY);$(JSON4D);$(ZEOSDIRS)" -I
 
 all: $(BUILD)\CastaliaBlog.exe
 
-$(BUILD)\CastaliaBlog.exe: CastaliaBlog.dpr BlogText.pas BlogMigrations.pas BlogView.pas BlogAuth.pas BlogController.pas BlogPost.pas $(SRC)\CastaliaModel.pas $(SRC)\CastaliaDataGlass.pas $(SRC)\CastaliaData.pas $(SRC)\CastaliaQuery.pas $(SRC)\CastaliaDatabase.pas $(SRC)\CastaliaSchema.pas $(SRC)\CastaliaMigrate.pas $(SRC)\CastaliaDataZeos.pas $(SRC)\CastaliaApp.pas $(SRC)\CastaliaRouter.pas $(SRC)\CastaliaController.pas $(SRC)\CastaliaGlassBead.pas $(SRC)\CastaliaSession.pas $(SRC)\CastaliaAuth.pas $(SRC)\CastaliaCsrf.pas
+$(BUILD)\CastaliaBlog.exe: CastaliaBlog.dpr BlogText.pas BlogMigrations.pas BlogSeeders.pas $(SRC)\CastaliaSeed.pas BlogView.pas BlogAuth.pas BlogController.pas BlogPost.pas $(SRC)\CastaliaModel.pas $(SRC)\CastaliaDataGlass.pas $(SRC)\CastaliaData.pas $(SRC)\CastaliaQuery.pas $(SRC)\CastaliaDatabase.pas $(SRC)\CastaliaSchema.pas $(SRC)\CastaliaMigrate.pas $(SRC)\CastaliaDataZeos.pas $(SRC)\CastaliaApp.pas $(SRC)\CastaliaRouter.pas $(SRC)\CastaliaController.pas $(SRC)\CastaliaGlassBead.pas $(SRC)\CastaliaSession.pas $(SRC)\CastaliaAuth.pas $(SRC)\CastaliaCsrf.pas
 	@if not exist $(BUILD)\nul mkdir $(BUILD)
 	$(DCC) $(DCCFLAGS) CastaliaBlog.dpr
 

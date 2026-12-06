@@ -1,6 +1,6 @@
 # Data layer (Phase 5)
 
-Status: **steps 1 to 5 built** (models: `CastaliaModel`, `TCastaliaModel`) (migrations: `CastaliaSchema`, `CastaliaMigrate`, Magister `make:migration`/`migrate*`) (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, `CastaliaDataZeos`). Query tests in `tests/TestCastaliaQuery.pas` need no database; adapter tests in `tests/TestCastaliaDataAdapters.pas` run against SQLite and Firebird 2.5 (`make test-data`, below). Not built yet: seeders, relations, dirty tracking. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
+Status: **steps 1 to 6 built** (seeders: `CastaliaSeed`) (models: `CastaliaModel`, `TCastaliaModel`) (migrations: `CastaliaSchema`, `CastaliaMigrate`, Magister `make:migration`/`migrate*`) (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, `CastaliaDataZeos`). Query tests in `tests/TestCastaliaQuery.pas` need no database; adapter tests in `tests/TestCastaliaDataAdapters.pas` run against SQLite and Firebird 2.5 (`make test-data`, below). Not built yet: relations, dirty tracking. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
 
 ## Goals and non-goals
 
@@ -116,7 +116,31 @@ Migrator.Status(Lines);                        // "[x] name (batch 1)" / "[ ] na
 - **Ordering:** pending migrations run in name order, even if a later one already ran.
 - **Command line:** the app calls `RunMigrationCommand(Migrator)` before `Start`; `-castalia-migrate`, `-castalia-migrate-rollback[=N]` and `-castalia-migrate-status` print the result and exit with 1 on error. `magister migrate`, `migrate:rollback --steps=N` and `migrate:status` run the app with those switches; `magister make:migration <name>` generates the class (`docs/magister.md`).
 - **Tests:** `TestCastaliaSchema` (SQL for both dialects, fake connection, in `make test`) and the migration tests in `TestCastaliaDataAdapters` (real SQLite and Firebird, `make test-data`).
-- **Not built:** seeders, savepoints, `migrate:fresh`/`reset`, a lock against two apps migrating at once.
+- **Not built:** savepoints, `migrate:fresh`/`reset`, a lock against two apps migrating at once.
+
+## Seeders (built: `CastaliaSeed`)
+
+A seeder is a class compiled into the app that fills tables with starter or demo rows:
+
+```pascal
+TWelcomePostSeeder = class(TSeeder)
+  function Name: TCString; override;                 // 'WelcomePostSeeder'
+  procedure Run(const ADb: IConnection); override;   // use ModelQuery / Table / models
+end;
+
+Seeds := TSeederRunner.Create(Db);
+Seeds.Add(TWelcomePostSeeder.Create);                // owned; names unique (any case), letters/digits/_
+Seeds.Run;                                           // every seeder, in the order added
+Seeds.Run('WelcomePostSeeder');                      // one, by name (any case)
+```
+
+- **No history.** Unlike migrations, nothing records that a seeder ran, so running it twice runs it twice. Write `Run` to be repeatable: look a row up before inserting it (the blog's seeder checks the slug).
+- **Order.** The order added is the run order, so add a seeder that creates users before one that creates their posts.
+- **Atomic per seeder.** Each runs in its own transaction; an exception rolls that seeder back, stops the run and raises `ESeedError` naming it (earlier seeders stay committed).
+- **Command line.** The app calls `RunSeedCommand(Seeds)` before `Start`; `-castalia-seed` runs all and `-castalia-seed=Name` one. `magister db:seed [--class=Name] [app.exe]` runs the app with that switch; `magister make:seeder <Name>` generates the class. Run `magister migrate` first: seeding does not create tables.
+- **Blog.** `BlogSeeders` adds a welcome post; `db.auto_seed=true` (`CASTALIA_DB_AUTO_SEED`) runs the seeders at start, after the auto migrations.
+- **Tests.** `TestCastaliaSeed` (fake connection: order, transactions, failure, names) and `BlogSeederIsRepeatable` in `TestCastaliaDataAdapters` (SQLite and Firebird).
+- **Not built:** a production guard, seeder dependencies or `migrate --seed`, factories for fake data.
 
 ## Query builder
 

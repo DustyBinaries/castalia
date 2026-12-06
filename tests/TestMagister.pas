@@ -38,6 +38,7 @@ type
     procedure MiddlewareNames;
     procedure ModelNames;
     procedure MigrationNames;
+    procedure SeederNames;
   end;
 
   TTestMagisterSource = class(TTestCase)
@@ -84,6 +85,8 @@ type
     procedure MakeMigrationWritesTheFile;
     procedure MakeMigrationRejectsBadInput;
     procedure MigrateCommandsNeedAnApp;
+    procedure MakeSeederWritesTheFile;
+    procedure DbSeedNeedsAnApp;
   end;
 
   TTestRouteList = class(TTestCase)
@@ -199,6 +202,22 @@ begin
   except
     on E: EMagisterError do
       Check(Pos('middleware name', E.Message) > 0, E.Message);
+  end;
+end;
+
+procedure TTestMagisterNames.SeederNames;
+begin
+  CheckEquals('Post', SeederBaseName('post'));
+  CheckEquals('Post', SeederBaseName('PostSeeder'));
+  CheckEquals('Post', SeederBaseName('TPostSeeder'));
+  CheckEquals('PostSeeder', SeederUnitName('Post'));
+  CheckEquals('TPostSeeder', SeederClassName('Post'));
+  CheckEquals('Seeds.Add(TPostSeeder.Create);', SeederRegistration('Post'));
+  try
+    SeederBaseName('a-b');
+    Fail('a dash must raise');
+  except
+    on EMagisterError do ;
   end;
 end;
 
@@ -682,6 +701,33 @@ begin
   CheckEquals(2, Run('migrate:rollback --steps=0 x.exe'), 'steps must be positive');
   CheckEquals(2, Run('migrate:status a.exe b.exe'), 'two apps');
   Check(Pos('unexpected argument', FOut.Text) > 0, FOut.Text);
+end;
+
+procedure TTestMakeController.MakeSeederWritesTheFile;
+var
+  Src: string;
+begin
+  CheckEquals(0, Run('make:seeder post ' + DirArg), FOut.Text);
+  Check(FileExists(FDir + '\PostSeeder.pas'), 'file written');
+  Src := ReadFile('PostSeeder.pas');
+  Check(Pos('unit PostSeeder;', Src) = 1, 'unit line');
+  Check(Pos('TPostSeeder = class(TSeeder)', Src) > 0, 'class');
+  Check(Pos('Result := ''PostSeeder'';', Src) > 0, 'name');
+  Check(Pos('procedure TPostSeeder.Run(const ADb: IConnection);', Src) > 0, 'run');
+  Check(Pos('Seeds.Add(TPostSeeder.Create);', FOut.Text) > 0, FOut.Text);
+  Check(Pos('magister db:seed --class=PostSeeder', FOut.Text) > 0, FOut.Text);
+  CheckEquals(1, Run('make:seeder PostSeeder ' + DirArg), 'exists');
+  CheckEquals(1, Run('make:seeder ..\x ' + DirArg));
+  Check(Pos('not a valid seeder name', FOut.Text) > 0, FOut.Text);
+end;
+
+procedure TTestMakeController.DbSeedNeedsAnApp;
+begin
+  CheckEquals(1, Run('db:seed ' + FDir + '\nope.exe'));
+  Check(Pos('does not exist', FOut.Text) > 0, FOut.Text);
+  CheckEquals(2, Run('db:seed --steps=2'), '--steps is not a seed option');
+  CheckEquals(2, Run('db:seed --class=bad-name x.exe'), 'class must be a plain name');
+  CheckEquals(2, Run('db:seed --class=A b.exe c.exe'), 'two apps');
 end;
 
 { TTestRouteList }

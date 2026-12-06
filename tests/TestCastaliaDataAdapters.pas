@@ -16,7 +16,7 @@ uses
   SysUtils, Variants, TestFramework, CastaliaStrings, CastaliaData,
   Classes, CastaliaConfig, CastaliaContainer, CastaliaDatabase,
   CastaliaQuery, CastaliaSchema, CastaliaMigrate, CastaliaDataZeos, CastaliaModel,
-  BlogMigrations, BlogPost;
+  CastaliaSeed, BlogMigrations, BlogSeeders, BlogPost;
 
 type
   TAdapterTests = class(TTestCase)
@@ -68,6 +68,7 @@ type
     procedure BadAndDuplicateNamesRaise;
     procedure BlogMigrationsWork;
     procedure ModelRoundTrip;
+    procedure BlogSeederIsRepeatable;
   end;
 
   TSqliteMigrationTests = class(TMigrationTests)
@@ -867,6 +868,36 @@ begin
     end;
     Check(FindModel(FDb, TPost, Id) = nil, 'deleted');
   finally
+    M.Free;
+  end;
+end;
+
+procedure TMigrationTests.BlogSeederIsRepeatable;
+var
+  M: TMigrator;
+  Seeds: TSeederRunner;
+  P: TPost;
+begin
+  M := NewMigrator;
+  Seeds := TSeederRunner.Create(FDb);
+  try
+    RegisterBlogMigrations(M);
+    M.Migrate;
+    RegisterBlogSeeders(Seeds);
+    Seeds.Run;
+    Seeds.Run;
+    Seeds.Run('welcomepostseeder');
+    CheckEquals(1, ModelQuery(FDb, TPost).Count, 'run three times, one post');
+    P := TPost(FirstModel(TPost, ModelQuery(FDb, TPost).Where('slug', 'welcome')));
+    try
+      Check(P <> nil, 'seeded post found');
+      Check(P.Published, 'published');
+      Check(P.Body <> '', 'long text stored');
+    finally
+      P.Free;
+    end;
+  finally
+    Seeds.Free;
     M.Free;
   end;
 end;

@@ -11,6 +11,8 @@ framework units) and builds with `make` in that folder (`build\Magister.exe`).
     magister migrate [app.exe]
     magister migrate:rollback [--steps=N] [app.exe]
     magister migrate:status [app.exe]
+    magister make:seeder <Name> [--dir=<folder>] [--force]
+    magister db:seed [--class=Name] [app.exe]
     magister help
 
 Exit codes: 0 ok, 1 the command failed, 2 usage error.
@@ -150,3 +152,14 @@ registers its migrations and before `Start`; an app that does not gets a hint. R
 from the app's folder: the app reads its config (`blog.ini`, `CASTALIA_*`) from there.
 The exit code is the app's (1 when a migration fails). `--steps=N` is for
 `migrate:rollback` only. See `docs/data.md`.
+
+## make:seeder, db:seed
+
+`make:seeder post` writes `PostSeeder.pas`: class `TPostSeeder` (a `TSeeder`, name
+`PostSeeder`) with a `Run(ADb)` stub. `post`, `PostSeeder` and `TPostSeeder` are the same
+name. It prints the `Seeds.Add(TPostSeeder.Create);` line to register it.
+
+`db:seed` runs the app (like `migrate`) with `-castalia-seed`, or `-castalia-seed=Name`
+for `--class=Name`, and shows what it prints. The app must call `RunSeedCommand(Seeds)`
+(unit `CastaliaSeed`) after registering its seeders and before `Start`. Seeders leave no
+history, so write them to be repeatable. The exit code is the app's. See `docs/data.md`.
