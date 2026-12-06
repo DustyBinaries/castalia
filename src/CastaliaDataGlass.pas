@@ -8,7 +8,7 @@ unit CastaliaDataGlass;
 interface
 
 uses
-  SysUtils, CastaliaStrings, CastaliaData, CastaliaGlassBead;
+  SysUtils, CastaliaStrings, CastaliaData, CastaliaGlassBead, CastaliaModel;
 
 { A list of maps, one per row, for @foreach. The caller owns the result (or hands it
   to a map with Put, which takes it over). NULL columns become null values. }
@@ -16,6 +16,10 @@ function RowsToGlass(ARows: TCastaliaRows): TGlassValue;
 
 { One row as a map; nil row gives a null value. }
 function RowToGlass(ARow: TCastaliaRow): TGlassValue;
+
+{ A list that refers to the models (Glass Bead reads their published properties), so
+  keep AModels alive until the view is rendered. The caller owns the result. }
+function ModelsToGlass(AModels: TModelList): TGlassValue;
 
 implementation
 
@@ -46,6 +50,20 @@ begin
   try
     for I := 0 to ARows.Count - 1 do
       Result.Add(RowToGlass(ARows.Row(I)));
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function ModelsToGlass(AModels: TModelList): TGlassValue;
+var
+  I: Integer;
+begin
+  Result := TGlassValue.Create(gkList);
+  try
+    for I := 0 to AModels.Count - 1 do
+      Result.AddObject(AModels.Model(I));
   except
     Result.Free;
     raise;

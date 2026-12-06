@@ -384,11 +384,12 @@ begin
   CheckEquals(303, R.Status);
   CheckEquals('/admin', R.Header('Location'));
   CheckEquals('SELECT COUNT(*) AS C FROM "posts" WHERE "slug" = ?', FFake.SqlAt(0));
-  CheckEquals('INSERT INTO "posts" ("slug", "title", "body", "published", "created_at") ' +
+  { the model writes its columns in alphabetical order (D7 RTTI) }
+  CheckEquals('INSERT INTO "posts" ("body", "created_at", "published", "slug", "title") ' +
     'VALUES (?, ?, ?, ?, ?)', FFake.SqlAt(1));
-  CheckEquals('hello-world', VarToStr(FFake.ParamsAt(1)[0]));
-  CheckEquals('Hello World', VarToStr(FFake.ParamsAt(1)[1]));
-  CheckEquals(1, Integer(FFake.ParamsAt(1)[3]), 'published');
+  CheckEquals('hello-world', VarToStr(FFake.ParamsAt(1)[3]));
+  CheckEquals('Hello World', VarToStr(FFake.ParamsAt(1)[4]));
+  CheckEquals(1, Integer(FFake.ParamsAt(1)[2]), 'published');
   Check(Pos('Post created.', Page('/admin').Body) > 0, 'flash notice on the list');
 end;
 
@@ -400,8 +401,8 @@ begin
   FFake.EnqueueRow(['id', 8]);
   Form('/admin/posts', 'title=' + UrlEncode('Hello World') + '&body=Body',
     TokenFrom(Page('/admin/posts/new')));
-  CheckEquals('hello-world-2', VarToStr(FFake.ParamsAt(2)[0]));
-  CheckEquals(0, Integer(FFake.ParamsAt(2)[3]), 'unchecked box means draft');
+  CheckEquals('hello-world-2', VarToStr(FFake.ParamsAt(2)[3]));
+  CheckEquals(0, Integer(FFake.ParamsAt(2)[2]), 'unchecked box means draft');
 end;
 
 procedure TTestBlog.UpdateWritesOnlyEditableFields;
@@ -409,13 +410,19 @@ var
   R: TCastaliaResponse;
 begin
   SignIn;
-  FFake.EnqueueRow(['c', 1]);                  { the post exists }
+  FFake.EnqueueRow(['id', 5, 'slug', 'kept-slug', 'title', 'Old', 'body', 'Old body',
+    'published', 0, 'created_at', EncodeDate(2026, 1, 2)]);   { the post exists }
   R := Form('/admin/posts/5', 'title=New&body=Text&published=1',
     TokenFrom(Page('/admin/posts/new')));
   CheckEquals(303, R.Status);
-  CheckEquals('UPDATE "posts" SET "title" = ?, "body" = ?, "published" = ? WHERE "id" = ?',
-    FFake.LastSql);
-  CheckEquals(5, Integer(FFake.LastParams[3]));
+  { the slug is loaded, not taken from the form, and created_at is not rewritten }
+  CheckEquals('UPDATE "posts" SET "body" = ?, "published" = ?, "slug" = ?, "title" = ? ' +
+    'WHERE "id" = ?', FFake.LastSql);
+  CheckEquals('Text', VarToStr(FFake.LastParams[0]));
+  CheckEquals(1, Integer(FFake.LastParams[1]), 'published');
+  CheckEquals('kept-slug', VarToStr(FFake.LastParams[2]));
+  CheckEquals('New', VarToStr(FFake.LastParams[3]));
+  CheckEquals(5, Integer(FFake.LastParams[4]));
 end;
 
 procedure TTestBlog.DeleteMissingIs404;
@@ -433,7 +440,7 @@ var
   R: TCastaliaResponse;
 begin
   SignIn;
-  FFake.Affected := 1;
+  FFake.EnqueueRow(['id', 9, 'slug', 's', 'title', 't', 'body', 'b']);
   R := Form('/admin/posts/9/delete', '', TokenFrom(Page('/admin/posts/new')));
   CheckEquals(303, R.Status);
   CheckEquals('DELETE FROM "posts" WHERE "id" = ?', FFake.LastSql);

@@ -12,14 +12,15 @@ unit BlogController;
                                        POST /admin/posts/:id       Update
                                        POST /admin/posts/:id/delete  Delete
 
-  Data comes from the query builder on the request's connection (Database(Scope)). }
+  Data comes from the TPost model on the request's connection (Database(Scope)). }
 
 interface
 
 uses
   Classes, SysUtils, Variants, CastaliaStrings, CastaliaHttp, CastaliaController,
   CastaliaData, CastaliaQuery, CastaliaDatabase, CastaliaGlassBead, CastaliaValidation,
-  CastaliaSession, CastaliaRouter, BlogView, BlogText;
+  CastaliaSession, CastaliaRouter, CastaliaModel, CastaliaDataGlass, BlogView,
+  BlogText, BlogPost;
 
 const
   PerPage = 5;
@@ -30,8 +31,6 @@ type
   protected
     function Db: IConnection;
     function ViewService: IBlogView;
-    { Adds one post row to a list or map as id, slug, title, body, published, date. }
-    procedure FillPost(ATarget: TGlassValue; ARow: TCastaliaRow);
   end;
 
   TBlogController = class(TBlogBase)
@@ -90,19 +89,6 @@ begin
   Require(IBlogView, Result);
 end;
 
-procedure TBlogBase.FillPost(ATarget: TGlassValue; ARow: TCastaliaRow);
-var
-  When: TDateTime;
-begin
-  ATarget.SetInt('id', ARow.AsInteger('id'));
-  ATarget.SetStr('slug', ARow.AsString('slug'));
-  ATarget.SetStr('title', ARow.AsString('title'));
-  ATarget.SetStr('body', ARow.AsString('body'));
-  ATarget.SetBool('published', ARow.AsInteger('published') <> 0);
-  When := ARow.AsDateTime('created_at');
-  ATarget.SetStr('date', FormatDateTime('yyyy-mm-dd', When));
-end;
-
 { ---- TBlogController ---- }
 
 procedure TBlogController.Index;
@@ -111,22 +97,25 @@ var
   Total: Int64;
   Pages: Integer;
   Rows: TCastaliaRows;
-  Data, List: TGlassValue;
-  I: Integer;
+  Posts: TModelList;
+  Data: TGlassValue;
 begin
   Page := StrToIntDef(Query('page', '1'), 1);
   if Page < 1 then Page := 1;
-  Rows := Table(Db, 'posts').Where('published', 1)
+  Rows := ModelQuery(Db, TPost).Where('published', 1)
     .OrderBy('created_at', 'desc').OrderBy('id', 'desc')
     .Paginate(Page, PerPage, Total);
+  try
+    Posts := LoadModels(TPost, Rows);
+  finally
+    Rows.Free;
+  end;
   try
     Pages := (Total + PerPage - 1) div PerPage;
     if Pages < 1 then Pages := 1;
     Data := TGlassValue.Create(gkMap);
     try
-      List := Data.NewList('posts');
-      for I := 0 to Rows.Count - 1 do
-        FillPost(List.AddMap, Rows.Row(I));
+      Data.Put('posts', ModelsToGlass(Posts));
       Data.SetInt('page', Page);
       Data.SetInt('pages', Pages);
       Data.SetBool('has_prev', Page > 1);
@@ -138,28 +127,29 @@ begin
       Data.Free;
     end;
   finally
-    Rows.Free;
+    Posts.Free;
   end;
 end;
 
 procedure TBlogController.Show;
 var
-  Row: TCastaliaRow;
+  Post: TPost;
   Data: TGlassValue;
 begin
-  Row := Table(Db, 'posts').Where('slug', Slug).Where('published', 1).First;
-  if Row = nil then
+  Post := TPost(FirstModel(TPost,
+    ModelQuery(Db, TPost).Where('slug', Slug).Where('published', 1)));
+  if Post = nil then
     Fail(404, 'No such post');
   try
     Data := TGlassValue.Create(gkMap);
     try
-      FillPost(Data.NewMap('post'), Row);
+      Data.Put('post', TGlassValue.CreateObject(Post));
       ViewService.RenderPublic(Request, Response, 200, 'show', Data);
     finally
       Data.Free;
     end;
   finally
-    Row.Free;
+    Post.Free;
   end;
 end;
 
@@ -167,24 +157,22 @@ end;
 
 procedure TAdminController.Index;
 var
-  Rows: TCastaliaRows;
-  Data, List: TGlassValue;
-  I: Integer;
+  Posts: TModelList;
+  Data: TGlassValue;
 begin
-  Rows := Table(Db, 'posts').OrderBy('created_at', 'desc').OrderBy('id', 'desc').Get;
+  Posts := AllModels(TPost,
+    ModelQuery(Db, TPost).OrderBy('created_at', 'desc').OrderBy('id', 'desc'));
   try
     Data := TGlassValue.Create(gkMap);
     try
-      List := Data.NewList('posts');
-      for I := 0 to Rows.Count - 1 do
-        FillPost(List.AddMap, Rows.Row(I));
+      Data.Put('posts', ModelsToGlass(Posts));
       Data.SetStr('notice', Session.GetFlash('notice', ''));
       ViewService.Render(Request, Response, 200, 'admin.index', Data);
     finally
       Data.Free;
     end;
   finally
-    Rows.Free;
+    Posts.Free;
   end;
 end;
 
@@ -236,7 +224,7 @@ begin
   if Base = '' then Base := 'post';
   Result := Base;
   N := 1;
-  while Table(Db, 'posts').Where('slug', Result).Exists do
+  while ModelQuery(Db, TPost).Where('slug', Result).Exists do
   begin
     Inc(N);
     if N > 200 then Fail(409, 'Could not find a free slug');
@@ -249,7 +237,7 @@ var
   Fields: TStringList;
   Errors: TStringList;
   Post: TGlassValue;
-  Published: Integer;
+  NewPost: TPost;
 begin
   Fields := FormFields;
   Errors := TStringList.Create;
@@ -263,10 +251,16 @@ begin
       ShowForm(422, 'new', Post, Errors);
       Exit;
     end;
-    if Request.Input('published') <> '' then Published := 1 else Published := 0;
-    Table(Db, 'posts').Insert(['slug', NewSlug(Fields.Values['title']),
-      'title', Fields.Values['title'], 'body', Fields.Values['body'],
-      'published', Published, 'created_at', Now]);
+    NewPost := TPost.Create;
+    try
+      NewPost.Slug := NewSlug(Fields.Values['title']);
+      NewPost.Title := Fields.Values['title'];
+      NewPost.Body := Fields.Values['body'];
+      NewPost.Published := Request.Input('published') <> '';
+      NewPost.Save(Db);                   { stamps created_at }
+    finally
+      NewPost.Free;
+    end;
     Session.Flash('notice', 'Post created.');
     Response.Redirect('/admin');
   finally
@@ -277,54 +271,61 @@ end;
 
 procedure TAdminController.Edit;
 var
-  Row: TCastaliaRow;
-  Post: TGlassValue;
+  Post: TPost;
 begin
-  Row := Table(Db, 'posts').Where('id', Id).First;
-  if Row = nil then Fail(404, 'No such post');
+  Post := TPost(FindModel(Db, TPost, Id));
+  if Post = nil then Fail(404, 'No such post');
   try
-    Post := TGlassValue.Create(gkMap);
-    FillPost(Post, Row);
+    ShowForm(200, 'edit', TGlassValue.CreateObject(Post), nil);
   finally
-    Row.Free;
+    Post.Free;
   end;
-  ShowForm(200, 'edit', Post, nil);
 end;
 
 procedure TAdminController.Update;
 var
   Fields, Errors: TStringList;
-  Post: TGlassValue;
-  Published: Integer;
+  Post: TPost;
+  Shown: TGlassValue;
 begin
-  if not Table(Db, 'posts').Where('id', Id).Exists then Fail(404, 'No such post');
-  Fields := FormFields;
-  Errors := TStringList.Create;
+  Post := TPost(FindModel(Db, TPost, Id));
+  if Post = nil then Fail(404, 'No such post');
   try
-    if not ValidateFields(Fields, TitleRules, Errors) then
-    begin
-      Post := TGlassValue.Create(gkMap);
-      Post.SetInt('id', Id);
-      Post.SetStr('title', Fields.Values['title']);
-      Post.SetStr('body', Fields.Values['body']);
-      Post.SetBool('published', Request.Input('published') <> '');
-      ShowForm(422, 'edit', Post, Errors);
-      Exit;
+    Fields := FormFields;
+    Errors := TStringList.Create;
+    try
+      Post.Title := Fields.Values['title'];
+      Post.Body := Fields.Values['body'];
+      Post.Published := Request.Input('published') <> '';
+      if not ValidateFields(Fields, TitleRules, Errors) then
+      begin
+        Shown := TGlassValue.CreateObject(Post);
+        ShowForm(422, 'edit', Shown, Errors);
+        Exit;
+      end;
+      Post.Save(Db);
+      Session.Flash('notice', 'Post saved.');
+      Response.Redirect('/admin');
+    finally
+      Errors.Free;
+      Fields.Free;
     end;
-    if Request.Input('published') <> '' then Published := 1 else Published := 0;
-    Table(Db, 'posts').Where('id', Id).Update(['title', Fields.Values['title'],
-      'body', Fields.Values['body'], 'published', Published]);
-    Session.Flash('notice', 'Post saved.');
-    Response.Redirect('/admin');
   finally
-    Errors.Free;
-    Fields.Free;
+    Post.Free;
   end;
 end;
 
 procedure TAdminController.Delete;
+var
+  Post: TPost;
 begin
-  if Table(Db, 'posts').Where('id', Id).Delete = 0 then Fail(404, 'No such post');
+  Post := TPost(FindModel(Db, TPost, Id));
+  if Post = nil then Fail(404, 'No such post');
+  try
+    Post.Delete(Db);
+  finally
+    Post.Free;
+  end;
   Session.Flash('notice', 'Post deleted.');
   Response.Redirect('/admin');
 end;

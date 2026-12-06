@@ -60,17 +60,17 @@
 - [ ] Console tool that works without a particular IDE version installed
 - [ ] `magister new <app>` scaffolds `.dpr` + `.dof/.cfg` (D7) or `.dproj` (newer)
 - [ ] `magister serve` (build and run), `magister build --delphi=7|2007|…` (detects installs via the registry and calls `dcc32`/`msbuild`)
-- [ ] Generators: `make:controller`, `make:middleware`, `make:model` and `make:migration` (done, `docs/magister.md`; the model is a plain published-property class until models land), `make:muse`
+- [ ] Generators: `make:controller`, `make:middleware`, `make:model` and `make:migration` (done, `docs/magister.md`), `make:muse`
 - [ ] `route:list` (done: the app prints its table via `RunRouteListCommand`, Magister runs it), `migrate`, `migrate:rollback` and `migrate:status` (done: Magister runs the app with `-castalia-migrate*`, the app calls `RunMigrationCommand`), `glassbead:compile`
 - [ ] **Exit:** a new project goes from zero to running with three commands
 
 ## Phase 5: Data layer
 - [x] An abstract `IConnection` driver interface so Castalia isn't tied to one component set (done: `CastaliaData`; the Zeos 7.2.4 adapter `CastaliaDataZeos` covers Firebird 2.5 and SQLite, IBX/ADO adapters are still open; per-request connections through `CastaliaDatabase`; `docs/data.md`)
 - [x] Query builder (fluent, no generics): `Table(Db, 'users').Where('age','>',18).Get` (done: `CastaliaQuery`, refcounted `IQuery`, validated identifiers, Firebird 2.5 and SQLite grammars)
-- [ ] Active-record-style models via published properties
+- [x] Active-record-style models via published properties (`CastaliaModel`; relations and dirty tracking are not built)
 - [ ] Migrations with a versioned history table, plus seeders (migrations are done: `CastaliaSchema` portable DDL, `CastaliaMigrate` with batches and per-migration transactions, tested on Firebird 2.5 and SQLite; seeders are not)
 - [x] Transactions, parameterized queries only (SQL injection safety by default) (done: `BeginTransaction` rolls back when released uncommitted; values are always bound parameters, nested transactions and savepoints are not supported yet)
-- [ ] **Exit:** CRUD plus migrations on Firebird and one other database (CRUD and migrations are done and tested on both, see `examples/blog`; what is left is seeders and models)
+- [ ] **Exit:** CRUD plus migrations on Firebird and one other database (CRUD and migrations are done and tested on both, see `examples/blog`; models are done; what is left is seeders)
 
 ## Phase 6: Application services
 - [x] Sessions (memory/file stores done, DB store arrives with the data layer), cookies with signing; see `docs/sessions.md`

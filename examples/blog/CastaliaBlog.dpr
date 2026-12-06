@@ -36,6 +36,7 @@ uses
   BlogMigrations in 'BlogMigrations.pas',
   BlogView in 'BlogView.pas',
   BlogAuth in 'BlogAuth.pas',
+  BlogPost in 'BlogPost.pas',
   BlogController in 'BlogController.pas';
 
 var

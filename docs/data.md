@@ -1,6 +1,6 @@
 # Data layer (Phase 5)
 
-Status: **steps 1 to 4 built** (migrations: `CastaliaSchema`, `CastaliaMigrate`, Magister `make:migration`/`migrate*`) (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, `CastaliaDataZeos`). Query tests in `tests/TestCastaliaQuery.pas` need no database; adapter tests in `tests/TestCastaliaDataAdapters.pas` run against SQLite and Firebird 2.5 (`make test-data`, below). Not built yet: models, migrations. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
+Status: **steps 1 to 5 built** (models: `CastaliaModel`, `TCastaliaModel`) (migrations: `CastaliaSchema`, `CastaliaMigrate`, Magister `make:migration`/`migrate*`) (`CastaliaData`, `CastaliaDataFake`, `CastaliaDataGlass`, `CastaliaQuery`, `CastaliaDataZeos`). Query tests in `tests/TestCastaliaQuery.pas` need no database; adapter tests in `tests/TestCastaliaDataAdapters.pas` run against SQLite and Firebird 2.5 (`make test-data`, below). Not built yet: seeders, relations, dirty tracking. Decisions taken: Zeos 7.2 as the adapter, Firebird 2.5 as the baseline, rows (`TCastaliaRow`) before models.
 
 ## Goals and non-goals
 
@@ -157,6 +157,36 @@ Dialect differences handled in one `TSqlGrammar` per dialect:
 
 Open point: Firebird upper-cases unquoted names. The proposal is that migrations create tables with unquoted names (stored upper-case) and the grammar upper-cases validated identifiers before quoting, so `Table('posts')` just works. Result fields are matched case-insensitively.
 
+## Models (built: `CastaliaModel`)
+
+A model is a class with published properties, one per column:
+
+    type
+      TPost = class(TCastaliaModel)
+      private
+        FId: Integer; FTitle: TCString; FPublishedAt: TDateTime;
+      published
+        property Id: Integer read FId write FId;
+        property Title: TCString read FTitle write FTitle;
+        property PublishedAt: TDateTime read FPublishedAt write FPublishedAt;
+      end;
+
+    Post := TPost.Create;  Post.Title := 'Hi';  Post.Save(Db);     // INSERT, sets Id
+    Post := TPost(FindModel(Db, TPost, 7));                         // nil when absent
+    Post.Title := 'New';  Post.Save(Db);                            // UPDATE ... WHERE id = ?
+    Post.Delete(Db);
+    List := AllModels(TPost, ModelQuery(Db, TPost).Where('title', 'Hi').OrderBy('id'));
+    Post := TPost(FirstModel(TPost, ModelQuery(Db, TPost).Where('slug', S)));
+
+- **Mapping.** Published, writable properties of plain types (Integer, Int64, Float, `TDateTime`, Boolean, string, enumerations as ordinals) are columns, named in snake_case (`PublishedAt` is `published_at`). The table is the class name without the `T`, snake_case and pluralised (`TBlogPost` is `blog_posts`, `TCategory` is `categories`). Override the class functions `TableName`, `KeyProperty` (default `Id`) or `ColumnFor` to change that. A read-only published property (a computed `Date`) is not a column but templates can read it.
+- **Key.** `Id = 0` means not saved. `Save` inserts then, and stores the new key (through `RETURNING` or `last_insert_rowid()`), else updates by key. `Delete` removes by key and resets it to 0; `Refresh(Db)` reloads.
+- **Values.** Booleans are stored as 1/0 (Firebird 2.5 has no boolean). A `TDateTime` of 0 is written as NULL. A NULL column leaves the property at its default. If the class has `CreatedAt`/`UpdatedAt` `TDateTime` properties, `Save` stamps them (`CreatedAt` only on insert and only if still 0).
+- **Ownership.** Finders return `TCastaliaModel` (D7 has no generics), so you cast. The caller frees models; `TModelList` owns its items. `ModelsToGlass(List)` makes a Glass Bead list that refers to the models, so keep the list alive until the view is rendered.
+- **Mass assignment.** Never implicit: `Post.Fill(Source, 'title,body', Errors)` (or the controller's `Bind(Post, 'title,body')`) sets only the names you list.
+- **D7 gotcha.** RTTI lists published properties alphabetically, not in declaration order, so the column order in generated SQL is alphabetical. Do not depend on it.
+- **Not built.** Relations (`HasMany`/`BelongsTo`), dirty tracking (update writes every mapped column except the key and `CreatedAt`), soft deletes, events, casting beyond the types above. A model class needs `{$M+}` only if it does not descend from `TCastaliaModel` (which is a `TPersistent`).
+- `magister make:model` writes a `TCastaliaModel` subclass (adding an `Id` key if `--fields` has none). The blog's `TPost` (`examples/blog/BlogPost.pas`) is the reference.
+
 ## Testing plan
 
 - `TestQuery.pas`: SQL text and bound-parameter list for every builder call and both dialects, driven by `TFakeConnection` (no database). Includes injection cases: hostile identifiers and operators must raise, hostile values must appear only in the params array.
@@ -168,7 +198,8 @@ Open point: Firebird upper-cases unquoted names. The proposal is that migrations
 1. ~~`CastaliaData` + `TFakeConnection` + `CastaliaQuery` with the SQL-generation tests (no DB needed).~~ Done.
 2. ~~`CastaliaDataZeos` with SQLite tests, then Firebird.~~ Done.
 3. ~~`Req.Scope` factory registration~~ Done. ~~a small example (`examples/blog` skeleton)~~ Done (`examples/blog`).
-4. Models, then migrations (`make:migration`, `migrate`, `migrate:rollback`).
+4. ~~Migrations (`make:migration`, `migrate`, `migrate:rollback`).~~ Done.
+5. ~~Models (`CastaliaModel`).~~ Done.
 
 ## Zeos adapter notes
 

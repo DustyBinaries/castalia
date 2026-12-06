@@ -36,9 +36,10 @@ function MiddlewareSource(const ABase: string): string;
   Middleware runs in registration order. Lines are joined by CRLF. }
 function MiddlewareRegistration(const ABase: string): string;
 
-{ Models. There is no data layer or base class yet (ROADMAP phase 5), so a model is
-  a TPersistent with published properties: what Glass Bead templates can read and
-  what Bind(Model, 'names') can fill from a request body.
+{ Models (CastaliaModel): a TCastaliaModel with published properties. They are the
+  table columns (PublishedAt -> published_at), what Glass Bead templates can read and
+  what Fill / Bind(Model, 'names') can fill from a request body. An Id: Integer
+  key is added when --fields has none.
 
   'user', 'UserModel' and 'TUserModel' give 'User'; the unit is UserModel and the
   class TUser. }
@@ -276,8 +277,8 @@ begin
   F := TStringList.Create;
   try
     F.AddStrings(AFields);
-    if F.Count = 0 then F.Add('Id=Integer');
-    Uses_ := 'Classes';
+    if F.IndexOfName('Id') < 0 then F.Insert(0, 'Id=Integer');
+    Uses_ := 'CastaliaModel';
     for I := 0 to F.Count - 1 do
     begin
       if F.Values[F.Names[I]] = 'TCString' then
@@ -291,15 +292,18 @@ begin
   end;
   Result :=
     'unit ' + ModelUnitName(ABase) + ';' + CRLF + CRLF +
-    '{ A model: its published properties are what Glass Bead templates can read and' + CRLF +
-    '  what Bind(Model, ''names'') can fill from a request body (only the names you' + CRLF +
-    '  list there). Delphi 7 stores RTTI only for published members. }' + CRLF + CRLF +
+    '{ A model: each published property is a column (PublishedAt is published_at),' + CRLF +
+    '  the table is the plural of the class name (override TableName), and Id is the' + CRLF +
+    '  key (0 = not saved yet). Glass Bead templates read the same properties.' + CRLF +
+    '  Use ModelQuery(Db, ' + ModelClassName(ABase) + ') for queries, FindModel, Save,' + CRLF +
+    '  Delete, and Fill(Source, ''names'', Errors) to take fields from a request.' + CRLF +
+    '  Delphi 7 stores RTTI only for published members. }' + CRLF + CRLF +
     'interface' + CRLF + CRLF +
     'uses' + CRLF +
     '  ' + Uses_ + ';' + CRLF + CRLF +
     'type' + CRLF +
     '  {$M+}' + CRLF +
-    '  ' + ModelClassName(ABase) + ' = class(TPersistent)' + CRLF +
+    '  ' + ModelClassName(ABase) + ' = class(TCastaliaModel)' + CRLF +
     '  private' + CRLF + Privates +
     '  published' + CRLF + Props +
     '  end;' + CRLF +

@@ -321,13 +321,14 @@ begin
     F.Free;
   end;
   Check(Pos('unit UserModel;', S) = 1, 'unit line');
-  Check(Pos('  Classes, CastaliaStrings;', S) > 0, 'uses');
+  Check(Pos('  CastaliaModel, CastaliaStrings;', S) > 0, 'uses');
   Check(Pos('{$M+}', S) > 0, 'RTTI on');
-  Check(Pos('TUser = class(TPersistent)', S) > 0, 'class');
+  Check(Pos('TUser = class(TCastaliaModel)', S) > 0, 'class');
+  Check(Pos('    property Id: Integer read FId write FId;', S) > 0, 'key added');
   Check(Pos('    FName: TCString;', S) > 0, 'private field');
   Check(Pos('    property Name: TCString read FName write FName;', S) > 0, 'property');
   Check(Pos('    property Age: Integer read FAge write FAge;', S) > 0, 'second property');
-  Check(Pos('  published' + #13#10 + '    property Name', S) > 0, 'properties are published');
+  Check(Pos('  published' + #13#10 + '    property Id', S) > 0, 'properties are published');
   Check(Pos(#13#10'end.' + #13#10, S) > 0, 'ends with end.');
 end;
 
@@ -360,7 +361,7 @@ begin
     F.Free;
   end;
   Check(Pos('CastaliaStrings', S) = 0, 'no TCString field, no unit');
-  Check(Pos('  Classes;', S) > 0);
+  Check(Pos('  CastaliaModel;', S) > 0);
 end;
 
 procedure TTestMagisterSource.FieldTypesAndAliases;
@@ -616,7 +617,7 @@ procedure TTestMakeController.MakeModelWritesTheFile;
 begin
   CheckEquals(0, Run('make:model user --fields=name:string,age:int ' + DirArg), FOut.Text);
   Check(FileExists(FDir + '\UserModel.pas'), 'file written');
-  Check(Pos('TUser = class(TPersistent)', ReadFile('UserModel.pas')) > 0);
+  Check(Pos('TUser = class(TCastaliaModel)', ReadFile('UserModel.pas')) > 0);
   Check(Pos('property Age: Integer', ReadFile('UserModel.pas')) > 0);
   Check(Pos('UserModel', FOut.Text) > 0, FOut.Text);
   Check(Pos('Bind(Model', FOut.Text) > 0, FOut.Text);

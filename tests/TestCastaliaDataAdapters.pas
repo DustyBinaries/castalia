@@ -15,7 +15,8 @@ interface
 uses
   SysUtils, Variants, TestFramework, CastaliaStrings, CastaliaData,
   Classes, CastaliaConfig, CastaliaContainer, CastaliaDatabase,
-  CastaliaQuery, CastaliaSchema, CastaliaMigrate, CastaliaDataZeos, BlogMigrations;
+  CastaliaQuery, CastaliaSchema, CastaliaMigrate, CastaliaDataZeos, CastaliaModel,
+  BlogMigrations, BlogPost;
 
 type
   TAdapterTests = class(TTestCase)
@@ -66,6 +67,7 @@ type
     procedure StatusListsAppliedPendingAndUnknown;
     procedure BadAndDuplicateNamesRaise;
     procedure BlogMigrationsWork;
+    procedure ModelRoundTrip;
   end;
 
   TSqliteMigrationTests = class(TMigrationTests)
@@ -797,6 +799,73 @@ begin
     end;
     CheckEquals(1, M.Rollback);
     CheckEquals('', Tables(['posts']));
+  finally
+    M.Free;
+  end;
+end;
+
+procedure TMigrationTests.ModelRoundTrip;
+var
+  M: TMigrator;
+  P, Q: TPost;
+  L: TModelList;
+  Id: Integer;
+begin
+  M := NewMigrator;
+  try
+    RegisterBlogMigrations(M);
+    M.Migrate;
+    P := TPost.Create;
+    try
+      P.Slug := 'caf' + #$C3#$A9;
+      P.Title := 'Caf' + #$C3#$A9 + ' au lait';
+      P.Body := 'Long body';
+      P.Published := True;
+      Check(P.IsNew);
+      P.Save(FDb);
+      Check(not P.IsNew, 'key set by insert');
+      Check(P.CreatedAt > 0, 'created_at stamped');
+      Id := P.Id;
+    finally
+      P.Free;
+    end;
+
+    Q := TPost(FindModel(FDb, TPost, Id));
+    try
+      Check(Q <> nil, 'found');
+      CheckEquals('Caf' + #$C3#$A9 + ' au lait', Q.Title);
+      Check(Q.Published, 'published read back as boolean');
+      CheckEquals(FormatDateTime('yyyy-mm-dd', Now), Q.Date);
+      Q.Title := 'Changed';
+      Q.Published := False;
+      Q.Save(FDb);
+    finally
+      Q.Free;
+    end;
+
+    Q := TPost(FindModel(FDb, TPost, Id));
+    try
+      CheckEquals('Changed', Q.Title);
+      Check(not Q.Published);
+      CheckEquals('Long body', Q.Body, 'untouched columns survive an update');
+    finally
+      Q.Free;
+    end;
+
+    L := AllModels(TPost, ModelQuery(FDb, TPost).Where('published', 0));
+    try
+      CheckEquals(1, L.Count);
+    finally
+      L.Free;
+    end;
+
+    Q := TPost(FindModel(FDb, TPost, Id));
+    try
+      Q.Delete(FDb);
+    finally
+      Q.Free;
+    end;
+    Check(FindModel(FDb, TPost, Id) = nil, 'deleted');
   finally
     M.Free;
   end;

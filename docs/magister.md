@@ -100,12 +100,13 @@ before an auth check).
 
     magister make:model Product --fields=name,price:money,stock:int,active:bool
 
-Writes `ProductModel.pas` with `TProduct = class(TPersistent)` and one published
+Writes `ProductModel.pas` with `TProduct = class(TCastaliaModel)` and one published
 property per field (private field `FName`, `property Name: TCString read FName write
-FName;`, ...). There is no data layer or model base class yet (ROADMAP phase 5), so
-this is a plain data class: Glass Bead templates read its published properties and a
-controller fills it from a request body with `Bind(Model, 'name,price')` (an
-allowlist, see [Controllers](controllers.md)). `product`, `ProductModel` and
+FName;`, ...). An `Id: Integer` key is added first when `--fields` has none. Each
+published property is a column (`CreatedAt` is `created_at`) and the table is the plural
+snake_case class name (`products`); see [Data layer](data.md). Glass Bead templates read
+its published properties and a controller fills it from a request body with
+`Bind(Model, 'name,price')` (an allowlist, see [Controllers](controllers.md)). `product`, `ProductModel` and
 `TProductModel` all mean `Product`; the class is `T<Name>`, the unit `<Name>Model`.
 
 Without `--fields` the model has one `Id: Integer`. Each field is `name` or

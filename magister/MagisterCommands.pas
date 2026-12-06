@@ -26,8 +26,8 @@ function CmdMakeController(AArgs, AOut: TStrings): Integer;
 function CmdMakeMiddleware(AArgs, AOut: TStrings): Integer;
 
 { make:model <Name> [--fields=name:string,age:int,...] [--dir=<folder>] [--force]
-  Writes <folder>\<Name>Model.pas: class T<Name> (a TPersistent) with published
-  properties. No --fields gives one Id: Integer. }
+  Writes <folder>\<Name>Model.pas: class T<Name> (a TCastaliaModel) with published
+  properties; an Id: Integer key is added when --fields lacks one. }
 function CmdMakeModel(AArgs, AOut: TStrings): Integer;
 
 { make:migration <name> [--dir=<folder>] [--force]
