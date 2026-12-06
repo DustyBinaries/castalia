@@ -14,6 +14,8 @@ uses
   TestCastaliaSeed in 'TestCastaliaSeed.pas',
   TestCastaliaServices in 'TestCastaliaServices.pas',
   TestCastaliaQueue in 'TestCastaliaQueue.pas',
+  TestCastaliaMail in 'TestCastaliaMail.pas',
+  TestCastaliaMailSmtp in 'TestCastaliaMailSmtp.pas',
   TestCastaliaDatabase in 'TestCastaliaDatabase.pas',
   TestCastaliaSchema in 'TestCastaliaSchema.pas',
   TestBlog in 'TestBlog.pas',

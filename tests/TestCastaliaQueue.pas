@@ -23,6 +23,7 @@ type
     procedure Ok(AJob: TJob);
     procedure Flaky(AJob: TJob);
     procedure Always(AJob: TJob);
+    procedure Fatal(AJob: TJob);
     procedure Hook(const AJobName, AMessage: TCString);
     procedure Heard(const AEvent, APayload: TCString);
     procedure Count(AJob: TJob);
@@ -36,6 +37,7 @@ type
     procedure DelayedJobWaitsForItsTime;
     procedure FailureRetriesWithBackoff;
     procedure GivesUpAfterMaxAttemptsAndKeepsTheError;
+    procedure FatalFailureIsNotRetried;
     procedure BackoffIsCapped;
     procedure JobWithoutHandlerFails;
     procedure RetryFailedAndPurgeFailed;
@@ -96,6 +98,32 @@ end;
 procedure TTestCastaliaQueue.Always(AJob: TJob);
 begin
   raise Exception.Create('always');
+end;
+
+procedure TTestCastaliaQueue.Fatal(AJob: TJob);
+begin
+  Inc(FDone);
+  raise EJobFatal.Create('no point');
+end;
+
+procedure TTestCastaliaQueue.FatalFailureIsNotRetried;
+var
+  L: TObjectList;
+begin
+  FWorker.RetryBaseSeconds := 0;
+  FIWorker.Handle('doomed', Fatal);
+  FIStore.Push('doomed', 'x', 0, 5);
+  CheckEquals(1, FIWorker.Work, 'one attempt only');
+  CheckEquals(1, FDone);
+  CheckEquals(0, FIStore.Waiting);
+  CheckEquals(1, FIStore.Failed);
+  L := FIStore.FailedJobs;
+  try
+    CheckEquals('EJobFatal: no point', TJob(L[0]).LastError);
+    CheckEquals(1, TJob(L[0]).Attempts);
+  finally
+    L.Free;
+  end;
 end;
 
 procedure TTestCastaliaQueue.Hook(const AJobName, AMessage: TCString);

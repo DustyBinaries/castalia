@@ -46,6 +46,8 @@ const
 
 type
   EQueueError = class(Exception);
+  { Raised by a handler that knows a retry cannot help: the job is kept as failed at once. }
+  EJobFatal = class(Exception);
 
   TJob = class
   public
@@ -638,26 +640,32 @@ var
   Handler: TJobHandler;
   Err, Verdict: string;
   Delay: Integer;
+  Fatal: Boolean;
 begin
   Job := AStore.Reserve(FVisibility);
   Result := Job <> nil;
   if not Result then Exit;
   try
     Err := '';
+    Fatal := False;
     if not FindHandler(Job.Name, Handler) then
       Err := 'EQueueError: no handler for job "' + Job.Name + '"'
     else
       try
         Handler(Job);
       except
-        on E: Exception do Err := E.ClassName + ': ' + E.Message;
+        on E: Exception do
+        begin
+          Err := E.ClassName + ': ' + E.Message;
+          Fatal := E is EJobFatal;
+        end;
       end;
     if Err = '' then
     begin
       AStore.Complete(Job.Id);
       Report(Job, False, '');
     end
-    else if Job.Attempts >= Job.MaxAttempts then
+    else if Fatal or (Job.Attempts >= Job.MaxAttempts) then
     begin
       AStore.Bury(Job.Id, Err);
       Report(Job, True, Format('%s #%d (attempt %d/%d, gave up): %s',

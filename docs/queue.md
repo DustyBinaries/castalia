@@ -75,4 +75,5 @@ statements through the query builder but has not been run.
 ## Not built
 
 Several named queues, priorities, job timeouts (a stuck handler is not interrupted),
-unique jobs, a `queue:work` Magister command, and a queue-driven mailer.
+unique jobs and a `queue:work` Magister command. A handler can raise `EJobFatal` to keep
+a job as failed at once instead of retrying it (the mailer does, see `mail.md`).
