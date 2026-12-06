@@ -114,6 +114,10 @@ type
     procedure HasManyNeedsASavedModel;
     procedure HasManyMissingPropertyRaises;
     procedure HasOneReturnsFirstOrNil;
+    procedure EagerHasManyGroupsInOneQuery;
+    procedure EagerHasManyChunksLargeLists;
+    procedure EagerHasManyGuards;
+    procedure EagerBelongsToIndexesParents;
   end;
 
 implementation
@@ -724,6 +728,172 @@ begin
     end;
   finally
     P.Free;
+  end;
+end;
+
+function QueuedComments(AFake: TFakeConnection; const AData: array of Integer): TCastaliaRows;
+var
+  I: Integer;
+begin
+  { AData holds (id, blog_post_id) pairs }
+  Result := TCastaliaRows.Create;
+  I := 0;
+  while I < Length(AData) do
+  begin
+    Result.Add(TCastaliaRow.Create);
+    Result.Row(Result.Count - 1).Add('ID', AData[I]);
+    Result.Row(Result.Count - 1).Add('BLOG_POST_ID', AData[I + 1]);
+    Inc(I, 2);
+  end;
+  AFake.Enqueue(Result);
+end;
+
+procedure TTestCastaliaModel.EagerHasManyGroupsInOneQuery;
+var
+  Posts: TModelList;
+  R: TRelatedModels;
+  P: TBlogPost;
+  I: Integer;
+begin
+  Posts := TModelList.Create;
+  try
+    for I := 1 to 4 do
+    begin
+      P := TBlogPost.Create;
+      P.Id := I;
+      Posts.Add(P);
+    end;
+    QueuedComments(FFake, [10, 1, 11, 2, 12, 1, 13, 4]);
+    R := EagerHasMany(FDb, Posts, TComment, '', 'id');
+    try
+      CheckEquals(1, FFake.StatementCount, 'one query for all posts');
+      CheckEquals('SELECT * FROM "COMMENTS" WHERE "BLOG_POST_ID" IN (?, ?, ?, ?) ORDER BY "ID" ASC',
+        FFake.LastSql);
+      CheckEquals(4, R.Count);
+      CheckEquals(2, R.ForKey(1).Count);
+      CheckEquals(10, TComment(R.ForKey(1).Model(0)).Id);
+      CheckEquals(12, TComment(R.ForKey(1).Model(1)).Id);
+      CheckEquals(1, R.ForKey(2).Count);
+      CheckEquals(0, R.ForKey(3).Count, 'a post without comments');
+      CheckEquals(0, R.ForKey(99).Count, 'an unknown key');
+      Check(R.First(3) = nil, 'First on none');
+      CheckEquals(13, TComment(R.First(4)).Id);
+    finally
+      R.Free;
+    end;
+  finally
+    Posts.Free;
+  end;
+end;
+
+procedure TTestCastaliaModel.EagerHasManyChunksLargeLists;
+var
+  Posts: TModelList;
+  R: TRelatedModels;
+  P: TBlogPost;
+  I: Integer;
+begin
+  Posts := TModelList.Create;
+  try
+    for I := 1 to 501 do
+    begin
+      P := TBlogPost.Create;
+      P.Id := I;
+      Posts.Add(P);
+    end;
+    P := TBlogPost.Create;       { a duplicate key is queried once }
+    P.Id := 1;
+    Posts.Add(P);
+    QueuedComments(FFake, [1, 1]);
+    QueuedComments(FFake, [2, 501]);
+    R := EagerHasMany(FDb, Posts, TComment);
+    try
+      CheckEquals(2, FFake.StatementCount, '500 keys per statement');
+      CheckEquals(1, R.ForKey(1).Count);
+      CheckEquals(1, R.ForKey(501).Count, 'rows of the second chunk');
+    finally
+      R.Free;
+    end;
+  finally
+    Posts.Free;
+  end;
+end;
+
+procedure TTestCastaliaModel.EagerHasManyGuards;
+var
+  Posts: TModelList;
+  R: TRelatedModels;
+  Raised: Boolean;
+begin
+  Posts := TModelList.Create;
+  try
+    R := EagerHasMany(FDb, Posts, TComment);
+    try
+      CheckEquals(0, R.Count);
+      CheckEquals(0, FFake.StatementCount, 'an empty list runs no query');
+    finally
+      R.Free;
+    end;
+    Posts.Add(TBlogPost.Create);      { never saved }
+    Raised := False;
+    try
+      EagerHasMany(FDb, Posts, TComment).Free;
+    except
+      on EModelError do Raised := True;
+    end;
+    Check(Raised, 'unsaved parent');
+    TBlogPost(Posts.Model(0)).Id := 5;
+    Raised := False;
+    try
+      EagerHasMany(FDb, Posts, TCategory).Free;     { no BlogPostId on TCategory }
+    except
+      on EModelError do Raised := True;
+    end;
+    Check(Raised, 'missing foreign key property');
+    CheckEquals(0, FFake.StatementCount);
+  finally
+    Posts.Free;
+  end;
+end;
+
+procedure TTestCastaliaModel.EagerBelongsToIndexesParents;
+var
+  Comments: TModelList;
+  R: TRelatedModels;
+  C: TComment;
+  Rows: TCastaliaRows;
+  I: Integer;
+const
+  Fks: array[0..3] of Integer = (7, 7, 9, 0);
+begin
+  Comments := TModelList.Create;
+  try
+    for I := 0 to 3 do
+    begin
+      C := TComment.Create;
+      C.BlogPostId := Fks[I];
+      Comments.Add(C);
+    end;
+    Rows := TCastaliaRows.Create;
+    Rows.Add(TCastaliaRow.Create);
+    Rows.Row(0).Add('ID', 7);
+    Rows.Row(0).Add('TITLE', 'seven');
+    Rows.Add(TCastaliaRow.Create);
+    Rows.Row(1).Add('ID', 9);
+    Rows.Row(1).Add('TITLE', 'nine');
+    FFake.Enqueue(Rows);
+    R := EagerBelongsTo(FDb, Comments, TBlogPost);
+    try
+      CheckEquals(1, FFake.StatementCount);
+      CheckEquals('SELECT * FROM "BLOG_POSTS" WHERE "ID" IN (?, ?)', FFake.LastSql);
+      CheckEquals('seven', TBlogPost(R.First(7)).Title);
+      CheckEquals('nine', TBlogPost(R.First(9)).Title);
+      Check(R.First(0) = nil, 'a foreign key of 0 is skipped');
+    finally
+      R.Free;
+    end;
+  finally
+    Comments.Free;
   end;
 end;
 

@@ -219,7 +219,19 @@ A model is a class with published properties, one per column:
   ```
 
   Defaults: `HasMany`/`HasOne` filter the child on `<OwnClass>Id` (`TPost` gives `TComment.PostId`, column `post_id`), `BelongsTo` reads `<ParentClass>Id` on the model (`TPost.CategoryId` for a `TCategory`). Pass the property name as the last argument to use another (`'AuthorId'`). A missing or non-integer property, or `HasMany` on a model that was never saved, raises `EModelError` (no query runs until you load). Because `HasMany` is a query you can chain `Where`, `OrderBy`, `Limit`, `Paginate`, `Count`. The blog's post page lists comments this way (`BlogComment`).
-- **Not built.** Eager loading (a list of posts loading their comments in one query, so a loop calling `HasMany` per post is one query each), many-to-many and pivot tables, cascading deletes (delete children yourself, or use a foreign key in the migration), dirty tracking (update writes every mapped column except the key and `CreatedAt`), soft deletes, events, casting beyond the types above. A model class needs `{$M+}` only if it does not descend from `TCastaliaModel` (which is a `TPersistent`).
+- **Eager loading.** A loop calling `HasMany` per post is one query each (N+1). `EagerHasMany` and `EagerBelongsTo` load for a whole list in one query per 500 keys and return a `TRelatedModels` that owns what it loaded:
+
+  ```pascal
+  Posts := AllModels(TPost, ModelQuery(Db, TPost).OrderBy('id'));
+  Comments := EagerHasMany(Db, Posts, TComment, '', 'created_at');   // fk default, order column
+  for I := 0 to Posts.Count - 1 do
+    List := Comments.ForKey(Posts.Model(I).KeyValue);                // TModelList, never nil
+
+  Owners := EagerBelongsTo(Db, Comments2, TPost);                    // Owners.First(Comment.PostId)
+  ```
+
+  Same defaults and errors as `HasMany`/`BelongsTo` (every parent must be saved; a foreign key of 0 is skipped). The optional last argument of `EagerHasMany` is a child column that orders each group. An empty list runs no query. Lists passed in must hold one class. Free the `TRelatedModels` after the models you read from it are no longer needed; the lists from `ForKey` belong to it. Constraining the loaded rows (a `Where` on the children) is not supported yet.
+- **Not built.** Many-to-many and pivot tables, cascading deletes (delete children yourself, or use a foreign key in the migration), dirty tracking (update writes every mapped column except the key and `CreatedAt`), soft deletes, events, casting beyond the types above. A model class needs `{$M+}` only if it does not descend from `TCastaliaModel` (which is a `TPersistent`).
 - `magister make:model` writes a `TCastaliaModel` subclass (adding an `Id` key if `--fields` has none). The blog's `TPost` (`examples/blog/BlogPost.pas`) is the reference.
 
 ## Testing plan

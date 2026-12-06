@@ -86,11 +86,32 @@ type
       AErrors: TStrings): Boolean;
   end;
 
-  { Owns its models. }
+  { Owns its models unless created with AOwns = False. }
   TModelList = class(TObjectList)
   public
-    constructor Create;
+    constructor Create(AOwns: Boolean = True);
     function Model(AIndex: Integer): TCastaliaModel;
+  end;
+
+  { The result of eager loading: related models grouped by a key. Owns every model
+    it holds, so keep it alive while you use them. ForKey never returns nil and its
+    list is owned by this object (do not free it). }
+  TRelatedModels = class
+  private
+    FOwned: TModelList;
+    FIndex: TStringList;        { sorted key text -> borrowing TModelList }
+    FGroups: TObjectList;
+    FEmpty: TModelList;
+    procedure Put(AKey: Int64; AModel: TCastaliaModel);
+  public
+    constructor Create;
+    destructor Destroy; override;
+    { The models stored under AKey (empty list when none). }
+    function ForKey(AKey: Int64): TModelList;
+    { The first model under AKey, or nil. }
+    function First(AKey: Int64): TCastaliaModel;
+    { Models held in total. }
+    function Count: Integer;
   end;
 
 { A query on the model's table. Chain Where/OrderBy and finish with Get or First,
@@ -110,6 +131,25 @@ function AllModels(AClass: TCastaliaModelClass; const AQuery: IQuery): TModelLis
 { One model per row; ARows stays the caller's. }
 function LoadModels(AClass: TCastaliaModelClass; ARows: TCastaliaRows): TModelList;
 function LoadModel(AClass: TCastaliaModelClass; ARow: TCastaliaRow): TCastaliaModel;
+
+{ Eager loading: one query per 500 keys instead of one per model.
+
+    Posts := AllModels(TPost, ModelQuery(Db, TPost).OrderBy('id'));
+    Comments := EagerHasMany(Db, Posts, TComment, '', 'id');
+    for I := 0 to Posts.Count - 1 do
+      Comments.ForKey(Posts.Model(I).KeyValue)   -- that post's comments
+
+  EagerHasMany groups the children of AParents by the foreign key (same defaults and
+  errors as HasMany; every parent must be saved). AOrderBy is an optional child column
+  (ascending) that orders each group. EagerBelongsTo loads the parents of AChildren
+  (foreign key read from the children, as in BelongsTo) and indexes them by their own
+  key: Parents.First(Child.CategoryId). Children with a foreign key of 0 are skipped.
+  An empty list runs no query. AParents/AChildren must hold one class. }
+function EagerHasMany(const ADb: IConnection; AParents: TModelList;
+  AChild: TCastaliaModelClass; const AForeignKeyProp: TCString = '';
+  const AOrderBy: TCString = ''): TRelatedModels;
+function EagerBelongsTo(const ADb: IConnection; AChildren: TModelList;
+  AParent: TCastaliaModelClass; const AForeignKeyProp: TCString = ''): TRelatedModels;
 
 { 'PublishedAt' -> 'published_at'. }
 function SnakeCase(const AName: string): string;
@@ -448,14 +488,78 @@ end;
 
 { ---- TModelList ---- }
 
-constructor TModelList.Create;
+constructor TModelList.Create(AOwns: Boolean);
 begin
-  inherited Create(True);
+  inherited Create(AOwns);
 end;
 
 function TModelList.Model(AIndex: Integer): TCastaliaModel;
 begin
   Result := TCastaliaModel(Items[AIndex]);
+end;
+
+{ ---- TRelatedModels ---- }
+
+constructor TRelatedModels.Create;
+begin
+  inherited Create;
+  FOwned := TModelList.Create;
+  FGroups := TObjectList.Create(True);
+  FIndex := TStringList.Create;
+  FIndex.Sorted := True;
+  FIndex.Duplicates := dupError;
+  FEmpty := TModelList.Create(False);
+end;
+
+destructor TRelatedModels.Destroy;
+begin
+  FIndex.Free;
+  FGroups.Free;         { the group lists only borrow }
+  FOwned.Free;
+  FEmpty.Free;
+  inherited Destroy;
+end;
+
+procedure TRelatedModels.Put(AKey: Int64; AModel: TCastaliaModel);
+var
+  I: Integer;
+  G: TModelList;
+begin
+  FOwned.Add(AModel);
+  I := FIndex.IndexOf(IntToStr(AKey));
+  if I < 0 then
+  begin
+    G := TModelList.Create(False);
+    FGroups.Add(G);
+    FIndex.AddObject(IntToStr(AKey), G);
+  end
+  else
+    G := TModelList(FIndex.Objects[I]);
+  G.Add(AModel);
+end;
+
+function TRelatedModels.ForKey(AKey: Int64): TModelList;
+var
+  I: Integer;
+begin
+  I := FIndex.IndexOf(IntToStr(AKey));
+  if I < 0 then
+    Result := FEmpty
+  else
+    Result := TModelList(FIndex.Objects[I]);
+end;
+
+function TRelatedModels.First(AKey: Int64): TCastaliaModel;
+var
+  L: TModelList;
+begin
+  L := ForKey(AKey);
+  if L.Count = 0 then Result := nil else Result := L.Model(0);
+end;
+
+function TRelatedModels.Count: Integer;
+begin
+  Result := FOwned.Count;
 end;
 
 { ---- finders ---- }
@@ -521,6 +625,150 @@ function FindModel(const ADb: IConnection; AClass: TCastaliaModelClass;
 begin
   Result := FirstModel(AClass,
     ModelQuery(ADb, AClass).Where(AClass.ColumnFor(AClass.KeyProperty), AKey));
+end;
+
+{ ---- eager loading ---- }
+
+const
+  EagerChunk = 500;     { keys per IN list: SQLite allows 999 variables, Firebird 1500 items }
+
+function IntPropOf(AObj: TObject; P: PPropInfo): Int64;
+begin
+  if P^.PropType^^.Kind = tkInt64 then Result := GetInt64Prop(AObj, P)
+  else Result := GetOrdProp(AObj, P);
+end;
+
+function FkProp(AHolder: TClass; const AProp: TCString; const AOther: string): PPropInfo;
+begin
+  Result := GetPropInfo(AHolder.ClassInfo, AProp);
+  if (Result = nil) or not (Result^.PropType^^.Kind in [tkInteger, tkInt64]) then
+    raise EModelError.Create(AHolder.ClassName + ' has no published Integer or Int64 property "' +
+      AProp + '" to relate it to ' + AOther);
+end;
+
+{ Loads AClass rows whose ACol is in AKeys (chunked, one query each) into AResult,
+  grouped by the AGroupBy property, or by the model's own key when that is nil. }
+procedure LoadChunks(const ADb: IConnection; AClass: TCastaliaModelClass;
+  const ACol, AOrderBy: TCString; const AKeys: TVariantArray; AResult: TRelatedModels;
+  AGroupBy: PPropInfo);
+var
+  Start, N, I: Integer;
+  Chunk: TVariantArray;
+  Q: IQuery;
+  Rows: TCastaliaRows;
+  Loaded: TModelList;
+  M: TCastaliaModel;
+begin
+  Start := 0;
+  while Start < Length(AKeys) do
+  begin
+    N := Length(AKeys) - Start;
+    if N > EagerChunk then N := EagerChunk;
+    SetLength(Chunk, N);
+    for I := 0 to N - 1 do Chunk[I] := AKeys[Start + I];
+    Q := ModelQuery(ADb, AClass).WhereIn(ACol, Chunk);
+    if AOrderBy <> '' then Q := Q.OrderBy(AOrderBy);
+    Rows := Q.Get;
+    try
+      Loaded := LoadModels(AClass, Rows);
+    finally
+      Rows.Free;
+    end;
+    try
+      Loaded.OwnsObjects := False;      { the result takes the models over }
+      for I := 0 to Loaded.Count - 1 do
+      begin
+        M := Loaded.Model(I);
+        if AGroupBy = nil then
+          AResult.Put(M.KeyValue, M)
+        else
+          AResult.Put(IntPropOf(M, AGroupBy), M);
+      end;
+    finally
+      Loaded.Free;
+    end;
+    Inc(Start, N);
+  end;
+end;
+
+procedure AddDistinct(var AKeys: TVariantArray; ASeen: TStringList; AKey: Int64);
+begin
+  if ASeen.IndexOf(IntToStr(AKey)) >= 0 then Exit;
+  ASeen.Add(IntToStr(AKey));
+  SetLength(AKeys, Length(AKeys) + 1);
+  AKeys[High(AKeys)] := AKey;
+end;
+
+function EagerHasMany(const ADb: IConnection; AParents: TModelList;
+  AChild: TCastaliaModelClass; const AForeignKeyProp: TCString;
+  const AOrderBy: TCString): TRelatedModels;
+var
+  Prop: TCString;
+  P: PPropInfo;
+  Keys: TVariantArray;
+  Seen: TStringList;
+  I: Integer;
+  K: Int64;
+begin
+  Result := TRelatedModels.Create;
+  try
+    if AParents.Count = 0 then Exit;
+    Prop := AForeignKeyProp;
+    if Prop = '' then Prop := ClassBase(AParents.Model(0).ClassType) + 'Id';
+    P := FkProp(AChild, Prop, AParents.Model(0).ClassName);
+    Seen := TStringList.Create;
+    try
+      Seen.Sorted := True;
+      for I := 0 to AParents.Count - 1 do
+      begin
+        K := AParents.Model(I).KeyValue;
+        if K = 0 then
+          raise EModelError.Create('Cannot read the ' + AChild.ClassName + ' of a ' +
+            AParents.Model(I).ClassName + ' that was never saved');
+        AddDistinct(Keys, Seen, K);
+      end;
+    finally
+      Seen.Free;
+    end;
+    LoadChunks(ADb, AChild, AChild.ColumnFor(Prop), AOrderBy, Keys, Result, P);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function EagerBelongsTo(const ADb: IConnection; AChildren: TModelList;
+  AParent: TCastaliaModelClass; const AForeignKeyProp: TCString): TRelatedModels;
+var
+  Prop: TCString;
+  P: PPropInfo;
+  Keys: TVariantArray;
+  Seen: TStringList;
+  I: Integer;
+  K: Int64;
+begin
+  Result := TRelatedModels.Create;
+  try
+    if AChildren.Count = 0 then Exit;
+    Prop := AForeignKeyProp;
+    if Prop = '' then Prop := ClassBase(AParent) + 'Id';
+    P := FkProp(AChildren.Model(0).ClassType, Prop, AParent.ClassName);
+    Seen := TStringList.Create;
+    try
+      Seen.Sorted := True;
+      for I := 0 to AChildren.Count - 1 do
+      begin
+        K := IntPropOf(AChildren.Model(I), P);
+        if K <> 0 then AddDistinct(Keys, Seen, K);
+      end;
+    finally
+      Seen.Free;
+    end;
+    LoadChunks(ADb, AParent, AParent.ColumnFor(AParent.KeyProperty), '', Keys, Result, nil);
+  except
+    Result.Free;
+    raise;
+  end;
 end;
 
 end.
