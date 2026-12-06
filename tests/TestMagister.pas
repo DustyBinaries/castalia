@@ -9,7 +9,7 @@ interface
 
 uses
   Classes, SysUtils, Windows, TestFramework, CastaliaHttp, CastaliaRouter, CastaliaController,
-  CastaliaRouteList, MagisterGenerators, MagisterCommands;
+  CastaliaRouteList, MagisterGenerators, MagisterProject, MagisterCommands;
 
 type
   TListedController = class(TCastaliaController)
@@ -87,6 +87,32 @@ type
     procedure MigrateCommandsNeedAnApp;
     procedure MakeSeederWritesTheFile;
     procedure DbSeedNeedsAnApp;
+  end;
+
+  TTestMagisterProject = class(TTestCase)
+  private
+    FDir: string;
+    FOldDir: string;
+    FOut: TStringList;
+    function Run(const AArgs: string): Integer;
+    function Src: string;
+    function ReadFile(const AName: string): string;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure AppNames;
+    procedure StarterSource;
+    procedure ProjectFileHoldsTheSettings;
+    procedure DelphiVersionKeys;
+    procedure BuildCommandLineShape;
+    procedure NewWritesTheProject;
+    procedure NewNeverOverwritesWithoutForce;
+    procedure NewUsageAndBadInput;
+    procedure BuildAndServeNeedAProject;
+    procedure BuildAndServeBadOptions;
+    procedure ServeWithoutBuildNeedsTheExe;
+    procedure ScaffoldedProjectBuilds;
   end;
 
   TTestRouteList = class(TTestCase)
@@ -870,10 +896,276 @@ begin
   end;
 end;
 
+{ TTestMagisterProject }
+
+procedure RemoveTree(const ADir: string);
+var
+  SR: TSearchRec;
+begin
+  if FindFirst(ADir + '\*', faAnyFile, SR) = 0 then
+  try
+    repeat
+      if (SR.Name = '.') or (SR.Name = '..') then Continue;
+      if (SR.Attr and faDirectory) <> 0 then RemoveTree(ADir + '\' + SR.Name)
+      else SysUtils.DeleteFile(ADir + '\' + SR.Name);
+    until FindNext(SR) <> 0;
+  finally
+    SysUtils.FindClose(SR);
+  end;
+  RemoveDir(ADir);
+end;
+
+procedure TTestMagisterProject.SetUp;
+begin
+  FOut := TStringList.Create;
+  FOldDir := GetCurrentDir;
+  FDir := IncludeTrailingPathDelimiter(GetEnvironmentVariable('TEMP')) +
+    'magister-proj-' + IntToStr(GetCurrentProcessId);
+  ForceDirectories(FDir);
+end;
+
+procedure TTestMagisterProject.TearDown;
+begin
+  SetCurrentDir(FOldDir);
+  RemoveTree(FDir);
+  FOut.Free;
+end;
+
+function TTestMagisterProject.Src: string;
+begin
+  Result := ExpandFileName(FOldDir + '\..\src');
+end;
+
+function TTestMagisterProject.Run(const AArgs: string): Integer;
+var
+  Args: TStringList;
+begin
+  Args := TStringList.Create;
+  try
+    Args.CommaText := StringReplace(AArgs, ' ', ',', [rfReplaceAll]);
+    FOut.Clear;
+    Result := RunCommand(Args, FOut);
+  finally
+    Args.Free;
+  end;
+end;
+
+function TTestMagisterProject.ReadFile(const AName: string): string;
+var
+  L: TStringList;
+begin
+  L := TStringList.Create;
+  try
+    L.LoadFromFile(AName);
+    Result := L.Text;
+  finally
+    L.Free;
+  end;
+end;
+
+procedure TTestMagisterProject.AppNames;
+var
+  Bad: array[0..5] of string;
+  I: Integer;
+begin
+  CheckEquals('Shop', AppBaseName('shop'));
+  CheckEquals('MyApp', AppBaseName(' myApp '));
+  CheckEquals('App_2', AppBaseName('App_2'));
+  Bad[0] := ''; Bad[1] := 'my-app'; Bad[2] := '1app'; Bad[3] := 'a b';
+  Bad[4] := 'SysUtils'; Bad[5] := 'castaliaapp';
+  for I := 0 to 5 do
+  begin
+    try
+      AppBaseName(Bad[I]);
+      Fail('"' + Bad[I] + '" should be refused');
+    except
+      on EMagisterError do ;
+    end;
+  end;
+end;
+
+procedure TTestMagisterProject.StarterSource;
+var
+  S: string;
+begin
+  S := ProjectSource('Shop');
+  Check(Pos('program Shop;', S) = 1, 'program line');
+  Check(Pos('TShopPages = class', S) > 0, 'pages class');
+  Check(Pos('Config.LoadFromFile(''shop.ini'')', S) > 0, 'config file');
+  Check(Pos('RunRouteListCommand(App.Router)', S) > 0, 'route list hook');
+  Check(Pos('App.Router.Get(''/health'', App.Health)', S) > 0, 'health route');
+  Check(Pos('{$APPTYPE CONSOLE}', S) > 0, 'console');
+  Check(Pos(#13#10, S) > 0, 'CRLF');
+  Check(Pos('port=8080', ProjectConfigSource('Shop')) > 0, 'ini port');
+end;
+
+procedure TTestMagisterProject.ProjectFileHoldsTheSettings;
+var
+  S: string;
+begin
+  S := ProjectFileSource('Shop', '..\..\src');
+  Check(Pos('[project]', S) > 0, 'section');
+  Check(Pos('app=Shop', S) > 0, 'app');
+  Check(Pos('castalia=..\..\src', S) > 0, 'castalia');
+  Check(Pos('[paths]', S) > 0, 'paths');
+end;
+
+procedure TTestMagisterProject.DelphiVersionKeys;
+var
+  K: TStringList;
+begin
+  K := TStringList.Create;
+  try
+    Check(DelphiRegistryKeys('7', K), '7');
+    CheckEquals('Software\Borland\Delphi\7.0', K[0]);
+    CheckEquals('Software\Wow6432Node\Borland\Delphi\7.0', K[1]);
+    K.Clear;
+    Check(DelphiRegistryKeys('D7', K), 'd7');
+    CheckEquals('Software\Borland\Delphi\7.0', K[0]);
+    K.Clear;
+    Check(DelphiRegistryKeys('2007', K), '2007');
+    CheckEquals('Software\CodeGear\BDS\5.0', K[0]);
+    K.Clear;
+    Check(DelphiRegistryKeys('10.4', K), '10.4');
+    CheckEquals('Software\Embarcadero\BDS\21.0', K[0]);
+    K.Clear;
+    Check(not DelphiRegistryKeys('8', K), 'unknown');
+    Check(not DelphiRegistryKeys('', K), 'empty');
+    CheckEquals(0, K.Count);
+  finally
+    K.Free;
+  end;
+  Check(not DelphiNeedsUnitScopes('7'), '7 has no scopes');
+  Check(not DelphiNeedsUnitScopes('xe'), 'xe has no scopes');
+  Check(DelphiNeedsUnitScopes('xe2'), 'xe2 needs scopes');
+  Check(DelphiNeedsUnitScopes('12'), '12 needs scopes');
+  Check(not DelphiNeedsUnitScopes('nope'), 'unknown');
+  CheckEquals('', FindDelphiCompiler('nope'));
+end;
+
+procedure TTestMagisterProject.BuildCommandLineShape;
+var
+  S: TBuildSettings;
+begin
+  S.Compiler := 'C:\D7\Bin\dcc32.exe';
+  S.ProjectFile := 'Shop.dpr';
+  S.OutputDir := 'build';
+  S.UnitPaths := 'C:\c\src;C:\indy';
+  S.IncludePaths := '';
+  S.UnitScopes := False;
+  CheckEquals('"C:\D7\Bin\dcc32.exe" -Q -N"build" -E"build" -U"C:\c\src;C:\indy" "Shop.dpr"',
+    BuildCommandLine(S));
+  S.IncludePaths := 'C:\inc';
+  S.UnitScopes := True;
+  CheckEquals('"C:\D7\Bin\dcc32.exe" -Q -N"build" -E"build" -U"C:\c\src;C:\indy" ' +
+    '-I"C:\inc" -NSSystem;System.Win;Winapi "Shop.dpr"', BuildCommandLine(S));
+  S.UnitPaths := '';
+  Check(Pos(' -U', BuildCommandLine(S)) = 0, 'no -U without paths');
+end;
+
+procedure TTestMagisterProject.NewWritesTheProject;
+var
+  Ini: string;
+begin
+  CheckEquals(0, Run('new Shop --dir=' + FDir + ' --castalia=' + Src), FOut.Text);
+  Check(FileExists(FDir + '\Shop\Shop.dpr'), 'dpr');
+  Check(FileExists(FDir + '\Shop\shop.ini'), 'ini');
+  Check(FileExists(FDir + '\Shop\.gitignore'), 'gitignore');
+  Ini := ReadFile(FDir + '\Shop\magister.ini');
+  Check(Pos('app=Shop', Ini) > 0, 'app');
+  Check(Pos('castalia=' + Src, Ini) > 0, 'castalia (too far up for a relative path)');
+  Check(Pos('program Shop;', ReadFile(FDir + '\Shop\Shop.dpr')) = 1, 'dpr content');
+  Check(Pos('magister serve', FOut.Text) > 0, 'prints the next step');
+
+  { a project close to the framework gets a relative path }
+  ForceDirectories(FDir + '\fw\src');
+  FileClose(FileCreate(FDir + '\fw\src\Castalia.inc'));
+  CheckEquals(0, Run('new Near --dir=' + FDir + ' --castalia=' + FDir + '\fw\src'), FOut.Text);
+  Check(Pos('castalia=..\fw\src', ReadFile(FDir + '\Near\magister.ini')) > 0, 'relative');
+end;
+
+procedure TTestMagisterProject.NewNeverOverwritesWithoutForce;
+var
+  Before: string;
+begin
+  CheckEquals(0, Run('new Shop --dir=' + FDir + ' --castalia=' + Src));
+  Before := ReadFile(FDir + '\Shop\shop.ini');
+  with TStringList.Create do
+  try
+    Text := 'edited';
+    SaveToFile(FDir + '\Shop\shop.ini');
+  finally
+    Free;
+  end;
+  CheckEquals(1, Run('new Shop --dir=' + FDir + ' --castalia=' + Src), 'second run');
+  Check(Pos('already exists', FOut.Text) > 0, FOut.Text);
+  CheckEquals('edited', Trim(ReadFile(FDir + '\Shop\shop.ini')), 'left alone');
+  CheckEquals(0, Run('new Shop --dir=' + FDir + ' --castalia=' + Src + ' --force'), 'forced');
+  CheckEquals(Before, ReadFile(FDir + '\Shop\shop.ini'), 'rewritten');
+end;
+
+procedure TTestMagisterProject.NewUsageAndBadInput;
+begin
+  CheckEquals(2, Run('new'), 'no name');
+  CheckEquals(2, Run('new my-app --dir=' + FDir), 'bad name');
+  Check(not DirectoryExists(FDir + '\my-app'), 'nothing written');
+  CheckEquals(2, Run('new A B --dir=' + FDir), 'two names');
+  CheckEquals(2, Run('new Shop --bogus'), 'unknown option');
+  CheckEquals(2, Run('new Shop --dir='), 'empty option value');
+  ForceDirectories(FDir + '\empty');
+  CheckEquals(1, Run('new Shop --dir=' + FDir + ' --castalia=' + FDir + '\empty'), 'no Castalia.inc');
+  Check(Pos('Castalia.inc', FOut.Text) > 0, FOut.Text);
+  Check(not DirectoryExists(FDir + '\Shop'), 'nothing written');
+end;
+
+procedure TTestMagisterProject.BuildAndServeNeedAProject;
+begin
+  SetCurrentDir(FDir);
+  CheckEquals(1, Run('build'));
+  Check(Pos('magister.ini', FOut.Text) > 0, FOut.Text);
+  CheckEquals(1, Run('serve'));
+  Check(Pos('magister.ini', FOut.Text) > 0, FOut.Text);
+end;
+
+procedure TTestMagisterProject.BuildAndServeBadOptions;
+begin
+  CheckEquals(2, Run('build --nope'), 'build option');
+  CheckEquals(2, Run('build extra'), 'build argument');
+  CheckEquals(2, Run('build --delphi'), 'build option without value');
+  CheckEquals(2, Run('serve --port=0'), 'port 0');
+  CheckEquals(2, Run('serve --port=70000'), 'port too big');
+  CheckEquals(2, Run('serve --port=abc'), 'port text');
+  CheckEquals(2, Run('serve extra'), 'serve argument');
+  CheckEquals(2, Run('serve --nope'), 'serve option');
+end;
+
+procedure TTestMagisterProject.ServeWithoutBuildNeedsTheExe;
+begin
+  CheckEquals(0, Run('new Shop --dir=' + FDir + ' --castalia=' + Src));
+  SetCurrentDir(FDir + '\Shop');
+  CheckEquals(1, Run('serve --no-build'));
+  Check(Pos('does not exist', FOut.Text) > 0, FOut.Text);
+  CheckEquals(1, Run('build --delphi=99'));
+  Check(Pos('no Delphi "99"', FOut.Text) > 0, FOut.Text);
+  CheckEquals(1, Run('build --dcc=' + FDir + '\none\dcc32.exe'));
+  Check(Pos('cannot start', FOut.Text) > 0, FOut.Text);
+end;
+
+procedure TTestMagisterProject.ScaffoldedProjectBuilds;
+begin
+  if FindDelphiCompiler('7') = '' then Exit;      { needs Delphi 7, Indy and json4delphi }
+  CheckEquals(0, Run('new Shop --dir=' + FDir + ' --castalia=' + Src));
+  SetCurrentDir(FDir + '\Shop');
+  CheckEquals(0, Run('build --delphi=7'), FOut.Text);
+  Check(FileExists(FDir + '\Shop\build\Shop.exe'), 'exe: ' + FOut.Text);
+  Check(Pos('Built build\Shop.exe', FOut.Text) > 0, FOut.Text);
+end;
+
 initialization
   RegisterTest(TTestMagisterNames.Suite);
   RegisterTest(TTestMagisterSource.Suite);
   RegisterTest(TTestMakeController.Suite);
+  RegisterTest(TTestMagisterProject.Suite);
   RegisterTest(TTestRouteList.Suite);
 
 end.

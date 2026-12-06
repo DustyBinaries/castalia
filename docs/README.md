@@ -14,7 +14,7 @@ actually built.
 | [Glass Bead templates](glassbead.md) | `CastaliaGlassBead` | `{{ }}` output, `@if`/`@foreach`, layouts (`@extends`/`@section`/`@yield`), `@include`, view engine, filters, auto-escaping, errors with line numbers |
 | [Validation](validation.md) | `CastaliaValidation` | rule strings (`required|email|max:100`), error messages, `Validate` in controllers |
 | [Controllers](controllers.md) | `CastaliaController`, `CastaliaBinder` | published-method actions, route parameter binding, allowlisted body binding |
-| [Magister CLI](magister.md) | `magister\`, `CastaliaRouteList` | `route:list`, `make:controller`, how apps expose their route table |
+| [Magister CLI](magister.md) | `magister\`, `CastaliaRouteList` | `new`/`build`/`serve`, `route:list`, `make:*`, how apps expose their route table |
 | [Static files](static.md) | `CastaliaStatic` | serving a folder: MIME types, ETag/304, path-traversal protection |
 | [JSON](json.md) | `CastaliaJson` | `JsonStr`, `JsonParseFlat`, UTF-8 handling over json4delphi |
 | [Strings](strings.md) | `CastaliaStrings` | `TCString`, the UTF-8 convention, edge converters |

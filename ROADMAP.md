@@ -57,12 +57,12 @@
 - *Later option:* have Magister compile templates to `.pas` units for maximum speed
 
 ## Phase 4: Magister (CLI)
-- [ ] Console tool that works without a particular IDE version installed
-- [ ] `magister new <app>` scaffolds `.dpr` + `.dof/.cfg` (D7) or `.dproj` (newer)
-- [ ] `magister serve` (build and run), `magister build --delphi=7|2007|…` (detects installs via the registry and calls `dcc32`/`msbuild`)
+- [x] Console tool that works without a particular IDE version installed (RTL only, `magister/`)
+- [x] `magister new <app>` scaffolds `.dpr`, `<app>.ini`, `magister.ini`, `.gitignore` (no `.dof/.cfg`/`.dproj` yet: the compiler gets its search paths from `magister build`, an IDE needs them set by hand)
+- [x] `magister serve` (build and run), `magister build --delphi=7|2007|…` (done: registry lookup of 2005..12 and `dcc32`, XE2+ unit scopes; verified on Delphi 7 only, no `msbuild`, modern compilers stop in the framework itself; `docs/magister.md`)
 - [ ] Generators: `make:controller`, `make:middleware`, `make:model` and `make:migration` (done, `docs/magister.md`), `make:muse`
 - [ ] `route:list` (done: the app prints its table via `RunRouteListCommand`, Magister runs it), `migrate`, `migrate:rollback` and `migrate:status` (done: Magister runs the app with `-castalia-migrate*`, the app calls `RunMigrationCommand`), `glassbead:compile`
-- [ ] **Exit:** a new project goes from zero to running with three commands
+- [x] **Exit:** a new project goes from zero to running with three commands (`magister new Shop`, `cd Shop`, `magister serve`, on Delphi 7)
 
 ## Phase 5: Data layer
 - [x] An abstract `IConnection` driver interface so Castalia isn't tied to one component set (done: `CastaliaData`; the Zeos 7.2.4 adapter `CastaliaDataZeos` covers Firebird 2.5 and SQLite, IBX/ADO adapters are still open; per-request connections through `CastaliaDatabase`; `docs/data.md`)
@@ -94,6 +94,7 @@ First-party muses make good dogfooding: Auth, Mailer, Admin scaffolding, OpenAPI
 - [ ] Security review: headers, path traversal in static files, upload handling
 
 ## Phase 9: Docs and 1.0
+- [x] `README.md` with an overview and a minimal example per feature
 - [ ] Documentation site (rendered with Glass Bead itself), a "Getting Started" tutorial, and a skeleton repo
 - [ ] Semantic versioning, changelog, and a published compatibility matrix per Delphi version
 

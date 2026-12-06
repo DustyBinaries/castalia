@@ -40,6 +40,7 @@ uses
   TestMagister in 'TestMagister.pas',
   CastaliaRouteList in '..\src\CastaliaRouteList.pas',
   MagisterGenerators in '..\magister\MagisterGenerators.pas',
+  MagisterProject in '..\magister\MagisterProject.pas',
   MagisterCommands in '..\magister\MagisterCommands.pas',
   TestGlassBead in 'TestGlassBead.pas',
   TestGlassViews in 'TestGlassViews.pas',

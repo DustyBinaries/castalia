@@ -8,6 +8,7 @@ uses
   Classes,
   SysUtils,
   MagisterGenerators in 'MagisterGenerators.pas',
+  MagisterProject in 'MagisterProject.pas',
   MagisterCommands in 'MagisterCommands.pas';
 
 var
