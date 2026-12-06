@@ -8,7 +8,7 @@ uses
   Classes, SysUtils, SyncObjs,
   IdCustomHTTPServer, IdHTTPServer, IdContext, IdHeaderList,
   CastaliaStrings, CastaliaContainer, CastaliaHttp, CastaliaRouter,
-  CastaliaGlassBead, CastaliaScheduler;
+  CastaliaGlassBead, CastaliaScheduler, CastaliaQueue;
 
 type
   { Runs after the handler, with the final response, before it is sent. }
@@ -26,6 +26,7 @@ type
     FContainer: TCastaliaContainer;
     FLogLock: TCriticalSection;
     FScheduler: IScheduler;
+    FWorker: IJobWorker;
     FDebug: Boolean;
     FMaxBodyBytes: Integer;
     FReadTimeoutMs: Integer;
@@ -123,6 +124,9 @@ type
     { Optional. Start starts it once the server is listening; Stop stops it first and
       waits for a task that is running. }
     property Scheduler: IScheduler read FScheduler write FScheduler;
+    { Optional, like Scheduler: a background job worker (CastaliaQueue), started after the
+      server and stopped before it. }
+    property Worker: IJobWorker read FWorker write FWorker;
     property Router: TCastaliaRouter read FRouter;
     { Register services at startup, before Start. }
     property Container: TCastaliaContainer read FContainer;
@@ -246,10 +250,12 @@ begin
   FRouter.Freeze;
   FServer.Active := True;
   if FScheduler <> nil then FScheduler.Start;
+  if FWorker <> nil then FWorker.Start;
 end;
 
 procedure TCastaliaApp.Stop;
 begin
+  if FWorker <> nil then FWorker.Stop;
   if FScheduler <> nil then FScheduler.Stop;
   if FServer.Active then
     FServer.Active := False;

@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, Classes, TestFramework, CastaliaStrings, CastaliaCache, CastaliaEvents,
-  CastaliaScheduler;
+  CastaliaScheduler, CastaliaQueue, CastaliaApp;
 
 type
   TTestCastaliaCache = class(TTestCase)
@@ -86,6 +86,12 @@ type
     procedure DescribeAndNextRun;
     procedure WorkerRunsTasksAndStops;
     procedure StopWithoutStartAndStartTwiceAreFine;
+  end;
+
+  TTestAppBackground = class(TTestCase)
+  published
+    procedure StartAndStopDriveSchedulerAndWorker;
+    procedure StopWithoutStartIsFine;
   end;
 
 implementation
@@ -709,9 +715,50 @@ begin
   Check(not FSched.Started);
 end;
 
+{ TTestAppBackground }
+
+procedure TTestAppBackground.StartAndStopDriveSchedulerAndWorker;
+var
+  App: TCastaliaApp;
+  Sched: IScheduler;
+  Worker: IJobWorker;
+begin
+  App := TCastaliaApp.Create(0);               { port 0: the OS picks one }
+  try
+    Sched := TScheduler.Create;
+    Worker := TJobWorker.Create(TMemoryJobStore.Create);
+    App.Scheduler := Sched;
+    App.Worker := Worker;
+    Check(not Sched.Started and not Worker.Started, 'nothing runs before Start');
+    App.Start;
+    Check(Sched.Started, 'scheduler started');
+    Check(Worker.Started, 'worker started');
+    App.Stop;
+    Check(not Sched.Started, 'scheduler stopped');
+    Check(not Worker.Started, 'worker stopped');
+  finally
+    App.Free;
+  end;
+end;
+
+procedure TTestAppBackground.StopWithoutStartIsFine;
+var
+  App: TCastaliaApp;
+begin
+  App := TCastaliaApp.Create(0);
+  try
+    App.Scheduler := TScheduler.Create;
+    App.Worker := TJobWorker.Create(TMemoryJobStore.Create);
+    App.Stop;
+  finally
+    App.Free;
+  end;
+end;
+
 initialization
   RegisterTest(TTestCastaliaCache.Suite);
   RegisterTest(TTestCastaliaEvents.Suite);
   RegisterTest(TTestCastaliaScheduler.Suite);
+  RegisterTest(TTestAppBackground.Suite);
 
 end.

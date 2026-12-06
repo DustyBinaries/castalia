@@ -13,6 +13,7 @@ uses
   TestCastaliaModel in 'TestCastaliaModel.pas',
   TestCastaliaSeed in 'TestCastaliaSeed.pas',
   TestCastaliaServices in 'TestCastaliaServices.pas',
+  TestCastaliaQueue in 'TestCastaliaQueue.pas',
   TestCastaliaDatabase in 'TestCastaliaDatabase.pas',
   TestCastaliaSchema in 'TestCastaliaSchema.pas',
   TestBlog in 'TestBlog.pas',

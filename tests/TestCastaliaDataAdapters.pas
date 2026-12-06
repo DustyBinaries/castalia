@@ -13,10 +13,11 @@ unit TestCastaliaDataAdapters;
 interface
 
 uses
-  SysUtils, Variants, TestFramework, CastaliaStrings, CastaliaData,
+  SysUtils, Contnrs, Variants, TestFramework, CastaliaStrings, CastaliaData,
   Classes, CastaliaConfig, CastaliaContainer, CastaliaDatabase,
   CastaliaQuery, CastaliaSchema, CastaliaMigrate, CastaliaDataZeos, CastaliaModel,
-  CastaliaSeed, BlogMigrations, BlogSeeders, BlogPost, BlogComment;
+  CastaliaSeed, CastaliaQueue, CastaliaQueueDb, BlogMigrations, BlogSeeders, BlogPost,
+  BlogComment;
 
 type
   TAdapterTests = class(TTestCase)
@@ -70,6 +71,7 @@ type
     procedure ModelRoundTrip;
     procedure BlogSeederIsRepeatable;
     procedure RelationsRoundTrip;
+    procedure JobQueueOnTheDatabase;
   end;
 
   TSqliteMigrationTests = class(TMigrationTests)
@@ -405,8 +407,8 @@ function TMigBadName.Name: TCString; begin Result := 'not a valid name!'; end;
 procedure TMigBadName.Up(ASchema: TSchema); begin end;
 
 const
-  AllTables: array[0..6] of string = ('mig_a', 'mig_b', 'mig_c', 'mig_broken',
-    'mig_nodown', 'mig_types', HistoryTable);
+  AllTables: array[0..7] of string = ('mig_a', 'mig_b', 'mig_c', 'mig_broken',
+    'mig_nodown', 'mig_types', HistoryTable, JobsTable);
 
 procedure TMigrationTests.Wipe;
 var
@@ -904,6 +906,134 @@ begin
   end;
 end;
 
+type
+  TQueueTestClock = class
+  public
+    Now: Int64;
+    function Tick: Int64;
+  end;
+
+function TQueueTestClock.Tick: Int64;
+begin
+  Result := Now;
+end;
+
+var
+  QueueHandled: Integer;
+
+type
+  TQueueTestHandler = class
+    procedure Run(AJob: TJob);
+  end;
+
+procedure TQueueTestHandler.Run(AJob: TJob);
+begin
+  Inc(QueueHandled);
+  if AJob.Payload = 'boom' then raise Exception.Create('boom');
+end;
+
+procedure TMigrationTests.JobQueueOnTheDatabase;
+var
+  M: TMigrator;
+  Clk: TQueueTestClock;
+  Store: TDbJobStore;
+  IStore: IJobStore;
+  J: TJob;
+  L: TObjectList;
+  Id1, Id2: Int64;
+  W: TJobWorker;
+  IW: IJobWorker;
+  H: TQueueTestHandler;
+begin
+  M := NewMigrator;
+  try
+    RegisterQueueMigrations(M);
+    CheckEquals(2, M.Migrate, 'table and index');
+    Clk := TQueueTestClock.Create;
+    H := TQueueTestHandler.Create;
+    try
+      Clk.Now := 1700000000;
+      Store := TDbJobStore.Create(FDb);
+      Store.Clock := Clk.Tick;
+      IStore := Store;
+      Id1 := IStore.Push('send', #$C3#$A7#$C3#$A3'o', 0, 2);
+      Id2 := IStore.Push('later', 'x', 100000);
+      Check(Id2 > Id1);
+      CheckEquals(2, IStore.Waiting);
+      CheckEquals(0, IStore.Failed);
+
+      J := IStore.Reserve(300);
+      Check(J <> nil);
+      try
+        CheckEquals(Id1, J.Id);
+        CheckEquals('send', J.Name);
+        CheckEquals(#$C3#$A7#$C3#$A3'o', J.Payload);
+        CheckEquals(1, J.Attempts);
+        CheckEquals(2, J.MaxAttempts);
+      finally
+        J.Free;
+      end;
+      Check(IStore.Reserve(300) = nil, 'reserved, and the other is delayed');
+
+      IStore.Retry(Id1, 30, 'oops');
+      CheckEquals(2, IStore.Waiting);
+      Check(IStore.Reserve(300) = nil, 'retry is delayed');
+      Clk.Now := Clk.Now + 30;
+      J := IStore.Reserve(300);
+      Check(J <> nil);
+      CheckEquals(2, J.Attempts);
+      J.Free;
+      IStore.Bury(Id1, 'gave up');
+      CheckEquals(1, IStore.Waiting);
+      CheckEquals(1, IStore.Failed);
+      L := IStore.FailedJobs;
+      try
+        CheckEquals(1, L.Count);
+        CheckEquals('gave up', TJob(L[0]).LastError);
+        CheckEquals(Clk.Now, TJob(L[0]).FailedAt);
+      finally
+        L.Free;
+      end;
+      CheckEquals(1, IStore.RetryFailed);
+      CheckEquals(0, IStore.Failed);
+      J := IStore.Reserve(300);
+      Check(J <> nil);
+      CheckEquals(1, J.Attempts, 'attempts were reset');
+      J.Free;
+      Clk.Now := Clk.Now + 299;
+      Check(IStore.Reserve(300) = nil, 'still reserved');
+      Clk.Now := Clk.Now + 1;
+      J := IStore.Reserve(300);
+      Check(J <> nil, 'a dead worker''s job is taken again');
+      CheckEquals(2, J.Attempts);
+      J.Free;
+      IStore.Complete(Id1);
+      CheckEquals(1, IStore.Waiting, 'only the delayed job is left');
+
+      { a worker on top of it }
+      IStore.Push('work', 'ok');
+      IStore.Push('work', 'boom', 0, 1);
+      W := TJobWorker.Create(IStore);
+      IW := W;
+      W.RetryBaseSeconds := 0;
+      QueueHandled := 0;
+      IW.Handle('work', H.Run);
+      CheckEquals(2, IW.Work);
+      CheckEquals(2, QueueHandled);
+      CheckEquals(1, IStore.Failed);
+      CheckEquals(1, IStore.PurgeFailed);
+      CheckEquals(0, IStore.Failed);
+      IW := nil;
+    finally
+      H.Free;
+      Clk.Free;
+    end;
+    CheckEquals(2, M.Rollback);
+    CheckEquals('', Tables([JobsTable]));
+  finally
+    M.Free;
+  end;
+end;
 procedure TMigrationTests.RelationsRoundTrip;
 var
   M: TMigrator;
